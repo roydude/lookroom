@@ -1,0 +1,30 @@
+{
+  "name": "@lookroom/web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@lookroom/core": "workspace:*",
+    "@lookroom/engine": "workspace:*",
+    "@lookroom/registry": "workspace:*",
+    "@lookroom/studio": "workspace:*",
+    "fflate": "^0.8.2",
+    "lucide-react": "^0.577.0",
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "vite": "^7.2.0",
+    "vitest": "^4.0.0",
+    "fake-indexeddb": "^6.2.4"
+  }
+}

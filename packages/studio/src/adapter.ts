@@ -1,0 +1,142 @@
+import type {
+  AddVariant,
+  CatalogEntry,
+  ExportRequest,
+  ManifestItem,
+  Selection,
+  ServerMessage,
+  StudioState,
+  UpdateVariant,
+} from '@lookroom/cli/contract';
+import type { Recipe } from '@lookroom/core';
+export type Format = 'xmp' | 'cube';
+type StateResult = Promise<StudioState>;
+export interface StudioAdapter {
+  readonly stripsMetadata?: boolean;
+  loadState(): StateResult;
+  loadCatalog(): Promise<CatalogEntry[]>;
+  loadProxy(id: string): Promise<Blob | ImageData>;
+  loadThumbnail(id: string): Promise<Blob>;
+  loadLut(name: string): Promise<string>;
+  select(selection: Partial<Selection>): StateResult;
+  addVariant(input: AddVariant): StateResult;
+  updateVariant(id: string, input: UpdateVariant): StateResult;
+  syncTone(syncExposure: boolean): StateResult;
+  history(action: 'undo' | 'redo'): StateResult;
+  exportPhotos(input: ExportRequest): Promise<{ manifest: ManifestItem[] }>;
+  importRecipe(format: Format, content: string, name: string): Promise<Recipe>;
+  saveRecipe(format: Format, recipe: Recipe): Promise<string>;
+  addPhotos?(files: File[]): StateResult;
+  subscribe?(listener: (event: ServerMessage | null) => void): () => void;
+}
+export function createLocalStudioAdapter(base = ''): StudioAdapter {
+  async function request(path: string, data?: unknown, method = 'POST') {
+    const res = await fetch(
+      base + '/api/' + path,
+      data === undefined
+        ? {}
+        : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) },
+    );
+    if (!res.ok) throw Error((await res.json()).error);
+    return res;
+  }
+  const json = async (path: string, data?: unknown, method?: string) =>
+    (await request(path, data, method)).json();
+  let socket: WebSocket | undefined;
+  let pending: ((event: ServerMessage | null) => void) | undefined;
+  const loadState = (): StateResult => json('state');
+  return {
+    loadState,
+    loadCatalog: async () => (await json('catalog')).items,
+    loadProxy: async (id) => (await request('photos/' + encodeURIComponent(id) + '/original?proxy=1')).blob(),
+    loadThumbnail: async (id) => (await request('photos/' + encodeURIComponent(id) + '/thumbnail')).blob(),
+    loadLut: async (name) => (await request('luts/' + encodeURIComponent(name))).text(),
+    select: (selection) => json('state/selection', selection, 'PUT'),
+    addVariant: (input) => json('variants', input),
+    updateVariant(id, input) {
+      const put = () => json('variants/' + encodeURIComponent(id), input, 'PUT');
+      const ws = socket;
+      if (!ws || ws.readyState !== 1 || pending) return put();
+      // The CLI broadcasts revisions, not acknowledgments. Verify the actual edit
+      // before letting a queued selection, undo or export overtake it.
+      return new Promise((resolve, reject) => {
+        const end = () => {
+          clearTimeout(timer);
+          pending = undefined;
+        };
+        const check = async (event: ServerMessage | null) => {
+          if (event?.type === 'error') {
+            end();
+            reject(Error(event.error));
+            return;
+          }
+          try {
+            const state = await loadState();
+            if (pending !== check) return;
+            const v = state.variants.find((v) => v.id === id);
+            if (v && (!input.name || input.name === v.name) && matches(v.recipe, input.recipe)) {
+              end();
+              resolve(state);
+            } else if (!event) {
+              end();
+              resolve(put());
+            }
+          } catch (error) {
+            if (pending === check) {
+              end();
+              reject(error);
+            }
+          }
+        };
+        const timer = setTimeout(() => check(null), 3000);
+        pending = check;
+        ws.send(JSON.stringify({ type: 'update_variant', id, ...input }));
+      });
+    },
+    syncTone: (syncExposure) => json('sync-tone', { syncExposure }),
+    history: (action) => json('history/' + action, {}),
+    exportPhotos: (input) => json('export', input),
+    importRecipe: async (format, content, name) =>
+      (await json('convert/' + format, { content, name })).recipe,
+    saveRecipe: async (format, recipe) => (await json('convert/' + format, { recipe })).content,
+    subscribe(listener) {
+      let closed = false,
+        retry: ReturnType<typeof setTimeout>,
+        delay = 500;
+      function connect() {
+        const url = new URL(base + '/ws', location.href);
+        url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = (socket = new WebSocket(url));
+        ws.onopen = () => {
+          delay = 500;
+          listener(null);
+        };
+        ws.onmessage = (e) => {
+          const event: ServerMessage = JSON.parse(e.data);
+          pending?.(event);
+          listener(event);
+        };
+        ws.onclose = () => {
+          if (closed) return;
+          pending?.(null);
+          retry = setTimeout(connect, delay);
+          delay = Math.min(delay * 2, 10000);
+        };
+      }
+      connect();
+      return () => {
+        closed = true;
+        clearTimeout(retry);
+        socket?.close();
+        pending?.(null);
+      };
+    },
+  };
+}
+function matches(value: unknown, patch: unknown): boolean {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch))
+    return JSON.stringify(value) === JSON.stringify(patch);
+  return (
+    !!value && Object.entries(patch).every(([key, v]) => matches((value as Record<string, unknown>)[key], v))
+  );
+}

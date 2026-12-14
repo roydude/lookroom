@@ -30,3 +30,7 @@ pnpm-debug.log*
 .lookroom/cache/
 .lookroom/proxies/
 export/
+
+coverage/
+.cache/
+blog/

@@ -1,0 +1,21 @@
+{
+  "name": "lookroom",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.29.3",
+  "scripts": {
+    "build": "tsc -b && chmod +x packages/cli/dist/bin.js packages/mcp/dist/bin.js && pnpm --filter @lookroom/studio build && pnpm --filter @lookroom/web build",
+    "typecheck": "tsc -b && tsc --noEmit -p tsconfig.tests.json && pnpm --filter @lookroom/web typecheck",
+    "test": "pnpm build && vitest run",
+    "clean": "tsc -b --clean"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.0",
+    "esbuild": "^0.27.0",
+    "playwright-core": "^1.56.0",
+    "prettier": "^3.6.0",
+    "@lookroom/cli": "workspace:*"
+  }
+}

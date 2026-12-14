@@ -1,0 +1,249 @@
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type CSSProperties } from 'react';
+import { ChevronsLeftRight, Minus, Plus, ChevronLeft, ChevronRight } from 'lucide-react';
+import { clamp, summarizeRecipeChips } from '@lookroom/core';
+import type { Variant, Photo } from '@lookroom/cli/contract';
+import type { Frames } from './renderer.js';
+import { diagnosis, i18n, summary, variantName, type Locale } from './i18n.js';
+import { splitKey } from './controls.js';
+export function Picture({ image, style }: { image?: ImageData; style?: CSSProperties }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    if (image) ref.current!.getContext('2d')!.putImageData(image, 0, 0);
+  }, [image]);
+  return <canvas ref={ref} width={image?.width} height={image?.height} style={style} />;
+}
+type Props = {
+  locale: Locale;
+  photo: Photo;
+  frames: Frames;
+  left?: Variant;
+  right?: Variant;
+  split: number;
+  setSplit: (x: number) => void;
+  safe: boolean;
+  hold: boolean;
+};
+export function Compare({ locale, photo, frames, left, right, split, setSplit, safe, hold }: Props) {
+  const t = i18n[locale],
+    orig = frames.get('original')?.image;
+  const [pressed, press] = useState(false),
+    timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
+    origin = useRef([0, 0, split]);
+  const before = frames.get(left?.id ?? 'original')?.image ?? orig,
+    after = frames.get(right?.id ?? 'original')?.image ?? orig;
+  const a = variantName(left, locale),
+    b = variantName(right, locale);
+  const only = hold || pressed;
+  function jump(e: PointerEvent<HTMLDivElement>) {
+    const box = e.currentTarget.getBoundingClientRect();
+    setSplit(clamp((e.clientX - box.left) / box.width, 0, 1));
+  }
+  function release() {
+    clearTimeout(timer.current);
+    press(false);
+  }
+  useEffect(() => () => clearTimeout(timer.current), []);
+  if (!orig || !after) return <div className="lr-loading">{photo.error ? t.badImage : t.loading}</div>;
+  const ratio = after.width / after.height,
+    pct = Math.round((1 - split) * 100);
+  const info = diagnosis(photo.analysis, locale);
+  return (
+    <div className="lr-comparison" style={{ '--lr-aspect': ratio } as CSSProperties}>
+      <div className="lr-stage">
+        <div
+          className="lr-frame"
+          style={{ width: 'min(100cqw, ' + ratio * 100 + 'cqh)', aspectRatio: ratio }}
+          onPointerDown={(e) => {
+            if (!e.isPrimary) return;
+            e.currentTarget.querySelector<HTMLElement>('[role=slider]')?.focus({ preventScroll: true });
+            e.currentTarget.setPointerCapture(e.pointerId);
+            origin.current = [e.clientX, e.clientY, split];
+            if (e.pointerType !== 'mouse')
+              timer.current = setTimeout(() => {
+                press(true);
+                setSplit(origin.current[2]);
+              }, 420);
+            jump(e);
+          }}
+          onPointerMove={(e) => {
+            if (!e.currentTarget.hasPointerCapture(e.pointerId) || pressed) return;
+            if (Math.hypot(e.clientX - origin.current[0], e.clientY - origin.current[1]) > 5)
+              clearTimeout(timer.current);
+            jump(e);
+          }}
+          onLostPointerCapture={release}
+          onPointerCancel={release}
+          onPointerUp={release}
+        >
+          <Picture image={after} />
+          <Picture image={before} style={{ clipPath: 'inset(0 ' + (1 - split) * 100 + '% 0 0)' }} />
+          {only && <Picture image={orig} style={{ objectFit: 'contain' }} />}
+          {safe && !only && <div className="lr-safe" />}
+          <span
+            className="lr-badge"
+            style={{
+              opacity: only || split < 0.15 ? 0 : 1,
+              maxWidth: 'min(42%, ' + (split * 100 - 7) + '%)',
+            }}
+          >
+            {a}
+          </span>
+          <span
+            className="lr-badge lr-right"
+            style={{
+              opacity: only || split > 0.85 ? 0 : 1,
+              maxWidth: 'min(42%, ' + (93 - split * 100) + '%)',
+            }}
+          >
+            {b}
+          </span>
+          {only && <span className="lr-badge lr-hold">{t.original}</span>}
+          <div className="lr-divider" style={{ left: split * 100 + '%', opacity: only ? 0 : 1 }}>
+            <div
+              className="lr-handle"
+              role="slider"
+              tabIndex={0}
+              aria-label={t.compare}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={pct}
+              aria-valuetext={pct + t.showing}
+              onKeyDown={(e) => {
+                const x = splitKey(e.key, split, e.shiftKey);
+                if (x !== undefined) {
+                  e.preventDefault();
+                  setSplit(x);
+                }
+              }}
+            >
+              <ChevronsLeftRight />
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="lr-captions">
+        {([left, right] as const).map((v, i) => (
+          <div key={i}>
+            <strong>{i ? b : a}</strong>
+            <p title={v ? summary(v, locale) : info}>{v ? summary(v, locale) : info}</p>
+            {v && (
+              <div className="lr-chips">
+                {summarizeRecipeChips(v.recipe, locale)
+                  .slice(0, 3)
+                  .map((chip) => (
+                    <span key={chip}>{chip}</span>
+                  ))}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+export function Grid({
+  activeId,
+  variants,
+  frames,
+  locale,
+  choose,
+  hold,
+}: {
+  activeId?: string;
+  variants: Variant[];
+  frames: Frames;
+  locale: Locale;
+  choose: (id: string | null) => void;
+  hold: boolean;
+}) {
+  const t = i18n[locale];
+  const [view, set] = useState({ z: 1, x: 0, y: 0 }),
+    start = useRef({ x: 0, y: 0, dx: 0, dy: 0, moved: false });
+  function change(z: number, x = view.x, y = view.y) {
+    z = clamp(+z.toFixed(2), 1, 3);
+    const limit = (z - 1) * 50;
+    set({ z, x: clamp(x, -limit, limit), y: clamp(y, -limit, limit) });
+  }
+  const [page, setPage] = useState(0);
+  const pages = Math.max(1, Math.ceil(variants.length / 5)),
+    index = Math.min(page, pages - 1);
+  const visible = variants.slice(index * 5, index * 5 + 5);
+  const columns = visible.length > 3 ? 3 : 2;
+  const rows = Math.ceil((visible.length + 1) / columns);
+  const grid = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = grid.current!;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      change(view.z - Math.sign(e.deltaY) * 0.1);
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  });
+  return (
+    <div className="lr-survey">
+      <div className="lr-zoom">
+        {pages > 1 && (
+          <>
+            <button disabled={!index} title={t.previous} onClick={() => setPage(index - 1)}>
+              <ChevronLeft />
+            </button>
+            {index + 1} / {pages}
+            <button disabled={index + 1 === pages} title={t.next} onClick={() => setPage(index + 1)}>
+              <ChevronRight />
+            </button>
+          </>
+        )}
+        <button aria-label={t.zoom + ' −'} onClick={() => change(view.z - 0.25)}>
+          <Minus />
+        </button>
+        <button onClick={() => change(1)}>{Math.round(view.z * 100)}%</button>
+        <button aria-label={t.zoom + ' +'} onClick={() => change(view.z + 0.25)}>
+          <Plus />
+        </button>
+      </div>
+      <div className="lr-grid" ref={grid} style={{ gridTemplateColumns: `repeat(${columns}, auto)` }}>
+        {[undefined, ...visible].map((v) => {
+          const image = frames.get(hold ? 'original' : (v?.id ?? 'original'))?.image;
+          const frame = image ?? frames.get('original')?.image;
+          const ratio = frame ? frame.width / frame.height : 1;
+          return (
+            <button
+              aria-pressed={activeId === v?.id}
+              style={{
+                aspectRatio: ratio,
+                width: `min((100cqw - ${(columns - 1) * 10}px) / ${columns}, (100cqh - ${(rows - 1) * 10}px) / ${rows} * ${ratio})`,
+              }}
+              key={v?.id ?? 'original'}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId);
+                start.current = { x: e.clientX, y: e.clientY, dx: view.x, dy: view.y, moved: false };
+              }}
+              onPointerMove={(e) => {
+                if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                const s = start.current,
+                  x = e.clientX - s.x,
+                  y = e.clientY - s.y;
+                if (Math.hypot(x, y) > 4) s.moved = true;
+                change(
+                  view.z,
+                  s.dx + (x / e.currentTarget.clientWidth) * 100,
+                  s.dy + (y / e.currentTarget.clientHeight) * 100,
+                );
+              }}
+              onClick={(e) => {
+                if (!e.detail || !start.current.moved) choose(v?.id ?? null);
+              }}
+            >
+              <Picture
+                image={image}
+                style={{ transform: 'translate(' + view.x + '%,' + view.y + '%) scale(' + view.z + ')' }}
+              />
+              <span className="lr-badge">{variantName(hold ? undefined : v, locale)}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

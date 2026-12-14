@@ -1,0 +1,31 @@
+{
+  "name": "@lookroom/studio",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./build/index.js",
+    "./style.css": "./src/style.css",
+    "./renderer": "./build/renderer.js"
+  },
+  "scripts": {
+    "build": "tsc -b && vite build"
+  },
+  "dependencies": {
+    "@lookroom/core": "workspace:*",
+    "@lookroom/engine": "workspace:*",
+    "@lookroom/cli": "workspace:*",
+    "lucide-react": "^0.577.0"
+  },
+  "peerDependencies": {
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "react": "^19",
+    "react-dom": "^19",
+    "vite": "^7.2.0"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "name": "@lookroom/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "lookroom": "./dist/bin.js"
+  },
+  "exports": {
+    ".": "./dist/index.js",
+    "./contract": "./dist/contract.js"
+  },
+  "dependencies": {
+    "@lookroom/core": "workspace:*",
+    "@lookroom/registry": "workspace:*",
+    "@lookroom/engine": "workspace:*",
+    "@lookroom/mcp": "workspace:*",
+    "zod": "^4.1.0",
+    "sharp": "^0.34.5",
+    "ws": "^8.18.0",
+    "proper-lockfile": "^4.1.2"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.0",
+    "@types/proper-lockfile": "^4.1.4"
+  }
+}

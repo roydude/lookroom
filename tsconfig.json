@@ -1,0 +1,23 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/registry"
+    },
+    {
+      "path": "packages/engine"
+    },
+    {
+      "path": "packages/mcp"
+    },
+    {
+      "path": "packages/cli"
+    },
+    {
+      "path": "packages/studio"
+    }
+  ]
+}

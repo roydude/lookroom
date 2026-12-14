@@ -1,0 +1,21 @@
+{
+  "name": "@lookroom/mcp",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "lookroom-mcp": "./dist/bin.js"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "dependencies": {
+    "@lookroom/core": "workspace:*",
+    "@lookroom/registry": "workspace:*",
+    "zod": "^4.1.0",
+    "@modelcontextprotocol/sdk": "^1.26.0"
+  },
+  "peerDependencies": {
+    "@lookroom/cli": "workspace:*"
+  }
+}

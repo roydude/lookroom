@@ -1,0 +1,469 @@
+import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import {
+  Columns2,
+  LayoutGrid,
+  PanelLeft,
+  Undo2,
+  Redo2,
+  Sun,
+  Moon,
+  SquareDashed,
+  Download,
+  Plus,
+  Check,
+  Images,
+  GalleryHorizontalEnd,
+} from 'lucide-react';
+import { createDefaultRecipe } from '@lookroom/core';
+import type { StudioAdapter } from './adapter.js';
+import { i18n, variantName, type Locale } from './i18n.js';
+import { useWorkspace } from './workspace.js';
+import { createStudioRenderer, type Frames } from './renderer.js';
+import { Compare, Grid, Picture } from './Compare.js';
+import { Inspector } from './Inspector.js';
+import { ExportDialog } from './Export.js';
+import { shortcut } from './controls.js';
+function Thumbnail({ adapter, id }: { adapter: StudioAdapter; id: string }) {
+  const [src, set] = useState<string>();
+  useEffect(() => {
+    let live = true,
+      url: string;
+    adapter
+      .loadThumbnail(id)
+      .then((blob) => {
+        if (live) set((url = URL.createObjectURL(blob)));
+      })
+      .catch(() => set(undefined));
+    return () => {
+      live = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id, adapter]);
+  return src ? <img src={src} alt="" /> : <Images />;
+}
+export interface HeaderContext extends Pick<ReturnType<typeof useWorkspace>, 'state' | 'run' | 'notify'> {
+  locale: Locale;
+  theme: 'light' | 'dark';
+}
+function preference(key: string) {
+  try {
+    return globalThis.localStorage?.getItem(key);
+  } catch {
+    return null;
+  }
+}
+export interface StudioProps {
+  adapter: StudioAdapter;
+  extraHeaderSlot?: ReactNode | ((context: HeaderContext) => ReactNode);
+  extraPanelSlot?: ReactNode;
+}
+const original = createDefaultRecipe();
+export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: StudioProps) {
+  const [locale, language] = useState<Locale>(() => (preference('lookroom.locale') === 'en' ? 'en' : 'ko'));
+  const [dark, theme] = useState(() => preference('lookroom.theme') === 'dark');
+  const [film, toggleFilm] = useState(() => globalThis.innerWidth > 1020),
+    [safe, guide] = useState(false),
+    [sync, exposure] = useState(false);
+  const [modal, show] = useState(false),
+    [hover, preview] = useState<string>(),
+    [hold, press] = useState(false),
+    [split, move] = useState(0.5);
+  const [frames, paint] = useState<Frames>(new Map()),
+    [badImage, bad] = useState(false);
+  const t = i18n[locale],
+    { state, select, edit, run, notify, refresh, catalog, toast, failed, fail, settled } = useWorkspace(
+      adapter,
+      t,
+    );
+  const photo = state?.photos.find((p) => p.id === state.activePhotoId),
+    photoId = photo?.id;
+  const variants = useMemo(
+    () => state?.variants.filter((v) => v.photoId === photoId) ?? [],
+    [state?.variants, photoId],
+  );
+  const active = variants.find((v) => v.id === state?.activeVariantId);
+  const left = variants.find((v) => v.id === state?.compareTarget),
+    right = hover ? variants.find((v) => v.id === hover) : active;
+  const grid = state?.compareMode === 'grid';
+  const renderer = useRef<ReturnType<typeof createStudioRenderer> | undefined>(undefined);
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = strip.current,
+      tile = row?.querySelector<HTMLButtonElement>('[aria-pressed=true]');
+    if (row && tile) {
+      const outside = tile.getBoundingClientRect().right - row.getBoundingClientRect().right;
+      if (outside > 0) row.scrollLeft += outside + 10;
+      else if (tile.getBoundingClientRect().left < row.getBoundingClientRect().left)
+        row.scrollLeft += tile.getBoundingClientRect().left - row.getBoundingClientRect().left - 10;
+    }
+  }, [active?.id]);
+  const picker = useRef<HTMLInputElement>(null),
+    timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    try {
+      localStorage.setItem('lookroom.locale', locale);
+      localStorage.setItem('lookroom.theme', dark ? 'dark' : 'light');
+    } catch {
+      /* Session-only preferences */
+    }
+  }, [locale, dark]);
+  useEffect(() => {
+    paint(new Map());
+    bad(false);
+    preview(undefined);
+    if (!photoId) return;
+    const r = (renderer.current = createStudioRenderer(adapter, photoId, paint, (e) => {
+      bad(true);
+      fail(e);
+    }));
+    return () => {
+      r.dispose();
+      renderer.current = undefined;
+    };
+  }, [photoId, adapter]);
+  useEffect(() => {
+    renderer.current?.request(variants, grid ? variants.map((v) => v.id) : [left?.id ?? '', right?.id ?? '']);
+  }, [adapter, photoId, variants, grid, left?.id, right?.id]);
+  useEffect(() => {
+    move(state?.split ?? 0.5);
+  }, [state?.split]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function position(x: number) {
+    move(x);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => run(() => adapter.select({ split: x })), 300);
+  }
+  function mode(toGrid: boolean) {
+    preview(undefined);
+    select({ compareMode: toGrid ? 'grid' : 'split' });
+  }
+  function choose(id: string | null) {
+    if (id === 'draft') return;
+    preview(undefined);
+    select({
+      activeVariantId: id,
+      compareMode: 'split',
+      compareTarget: left?.id === id ? 'original' : state?.compareTarget,
+    });
+  }
+  function history(action: 'undo' | 'redo') {
+    run(() => adapter.history(action));
+  }
+  function addFiles(files: FileList | null) {
+    if (!files?.length || !adapter.addPhotos) return;
+    // The browser clears the live FileList when the input resets or a drop ends.
+    const photos = Array.from(files);
+    run(async () => {
+      try {
+        return await adapter.addPhotos!(photos);
+      } catch {
+        notify(t.unsupported);
+        return adapter.loadState();
+      }
+    });
+  }
+  useEffect(() => {
+    function keydown(e: KeyboardEvent) {
+      const el = e.target as HTMLElement;
+      if (!photo || modal || el.isContentEditable || e.defaultPrevented) return;
+      const key = shortcut(e, el.tagName);
+      if (!key) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      if (key === 'hold') press(true);
+      else if (key === 'g') mode(!grid);
+      else if (key === 'c') {
+        const other = variants.find((v) => v !== active && v.id !== 'draft');
+        select({
+          compareMode: 'split',
+          compareTarget: left ? 'original' : (other?.id ?? 'original'),
+          ...(!active && variants.length > 1 ? { activeVariantId: variants[1].id } : {}),
+        });
+      } else if (key === 'export') show(true);
+      else if (key === 'undo' || key === 'redo') history(key);
+      else if (variants[+key - 1]) choose(variants[+key - 1].id);
+    }
+    function up(e: KeyboardEvent) {
+      if (e.key === ' ' || e.key === '\\') press(false);
+    }
+    function blur() {
+      press(false);
+    }
+    window.addEventListener('keydown', keydown);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', keydown);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+    };
+  });
+  return (
+    <section
+      className={'lr' + (dark ? ' lr-dark' : '') + (film ? ' lr-open' : '')}
+      lang={locale}
+      onDragOver={(e) => {
+        if (adapter.addPhotos) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (adapter.addPhotos) {
+          e.preventDefault();
+          addFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      <header>
+        <div className="lr-tools">
+          <button title={t.film} aria-pressed={film} onClick={() => toggleFilm(!film)}>
+            <PanelLeft />
+          </button>
+          <b className="lr-brand">
+            <GalleryHorizontalEnd />
+            {t.brand}
+          </b>
+          <span className="lr-count">
+            <Images />
+            {state?.photos.length ?? 0} {t.photos}
+          </span>
+        </div>
+        <div className="lr-tools">
+          <div className="lr-segment">
+            <button aria-label={t.split} aria-pressed={!grid} disabled={!photo} onClick={() => mode(false)}>
+              <Columns2 />
+              <span>{t.split}</span>
+            </button>
+            <button aria-label={t.grid} aria-pressed={grid} disabled={!photo} onClick={() => mode(true)}>
+              <LayoutGrid />
+              <span>{t.grid}</span>
+            </button>
+          </div>
+          <button title={t.safe} disabled={grid} aria-pressed={safe} onClick={() => guide(!safe)}>
+            <SquareDashed />
+            1:1
+          </button>
+        </div>
+        <div className="lr-tools">
+          <button title={t.undo} disabled={!photo} onClick={() => history('undo')}>
+            <Undo2 />
+          </button>
+          <button title={t.redo} disabled={!photo} onClick={() => history('redo')}>
+            <Redo2 />
+          </button>
+          <button title={t.theme} onClick={() => theme(!dark)}>
+            {dark ? <Sun /> : <Moon />}
+          </button>
+          <button
+            className="lr-language"
+            title={t.language}
+            onClick={() => language(locale === 'en' ? 'ko' : 'en')}
+          >
+            <span aria-current={locale === 'ko'}>{t.ko}</span> /{' '}
+            <span aria-current={locale === 'en'}>{t.en}</span>
+          </button>
+          {typeof extraHeaderSlot === 'function'
+            ? extraHeaderSlot({ state, run, notify, locale, theme: dark ? 'dark' : 'light' })
+            : extraHeaderSlot}
+          <button className="lr-primary" aria-label={t.export} disabled={!photo} onClick={() => show(true)}>
+            <Download />
+            <span>{t.export}</span>
+          </button>
+        </div>
+      </header>
+      {adapter.addPhotos && (
+        <input
+          ref={picker}
+          hidden
+          multiple
+          type="file"
+          accept="image/*"
+          onChange={(e) => {
+            addFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+      )}
+      {film && (
+        <aside className="lr-film">
+          {adapter.addPhotos && (
+            <button onClick={() => picker.current?.click()}>
+              <Plus />
+              {t.addPhotos}
+            </button>
+          )}
+          <div className="lr-scroll">
+            {state?.photos.map((p) => (
+              <button
+                className="lr-tile"
+                key={p.id}
+                aria-pressed={p.id === photoId}
+                title={p.name}
+                onClick={() => {
+                  select({
+                    activePhotoId: p.id,
+                    activeVariantId: p.activeVariantId,
+                    compareTarget: 'original',
+                  });
+                  if (innerWidth <= 1020) toggleFilm(false);
+                }}
+              >
+                <Thumbnail id={p.id} adapter={adapter} />
+                <span>{p.name}</span>
+                {p.activeVariantId && (
+                  <i title={t.edited}>
+                    <Check />
+                  </i>
+                )}
+              </button>
+            ))}
+          </div>
+          <div className="lr-sync">
+            <label>
+              <input type="checkbox" checked={sync} onChange={(e) => exposure(e.target.checked)} />
+              {t.syncExposure}
+            </label>
+            <button
+              disabled={!photo || state!.photos.length < 2}
+              onClick={() =>
+                run(
+                  () => adapter.syncTone(sync),
+                  () => notify(t.synced),
+                )
+              }
+            >
+              {t.sync}
+            </button>
+          </div>
+        </aside>
+      )}
+      {photo && state ? (
+        <>
+          <main>
+            {grid ? (
+              <Grid
+                activeId={active?.id}
+                variants={variants}
+                frames={frames}
+                locale={locale}
+                choose={choose}
+                hold={hold}
+              />
+            ) : badImage && !frames.size ? (
+              <div className="lr-loading">{t.badImage}</div>
+            ) : (
+              <Compare
+                key={photo.id}
+                {...{ photo, frames, locale, left, right, split, setSplit: position, safe, hold }}
+              />
+            )}
+            <div ref={strip} className="lr-strip" onMouseLeave={() => preview(undefined)}>
+              {[undefined, ...variants].map((v) => (
+                <button
+                  key={v?.id ?? 'original'}
+                  title={variantName(v, locale)}
+                  className="lr-tile"
+                  aria-pressed={active === v}
+                  onMouseEnter={() => preview(v?.id ?? 'original')}
+                  onMouseLeave={() => preview(undefined)}
+                  onClick={() => choose(v?.id ?? null)}
+                >
+                  <Picture image={frames.get(v?.id ?? 'original')?.image} />
+                  <span>{variantName(v, locale)}</span>
+                </button>
+              ))}
+              <button
+                className="lr-add"
+                title={t.duplicate}
+                onClick={() =>
+                  run(() =>
+                    adapter.addVariant(
+                      active && active.id !== 'draft' ? { duplicateOf: active.id } : { name: t.new },
+                    ),
+                  )
+                }
+              >
+                <Plus />
+                {t.variant}
+              </button>
+            </div>
+            <footer>
+              <span>{t.compare}</span>
+              <select
+                value={left?.id ?? 'original'}
+                aria-label={t.left}
+                onChange={(e) => select({ compareTarget: e.target.value, compareMode: 'split' })}
+              >
+                <option value="original">{t.original}</option>
+                {variants
+                  .filter((v) => v !== active)
+                  .map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {variantName(v, locale)}
+                    </option>
+                  ))}
+              </select>
+              {t.versus}
+              <select
+                value={active?.id ?? ''}
+                aria-label={t.right}
+                onChange={(e) => choose(e.target.value || null)}
+              >
+                <option value="">{t.original}</option>
+                {variants.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {variantName(v, locale)}
+                  </option>
+                ))}
+              </select>
+              <small>{t.hold}</small>
+            </footer>
+          </main>
+          <Inspector
+            {...{
+              locale,
+              photo,
+              active,
+              recipe: active?.recipe ?? original,
+              edit,
+              add: (recipe) => run(() => adapter.addVariant({ photoId, recipe })),
+              catalog,
+              adapter,
+              notify,
+              refresh,
+              extra: extraPanelSlot,
+            }}
+          />
+          {modal && (
+            <ExportDialog
+              t={t}
+              close={() => show(false)}
+              adapter={adapter}
+              photo={photo.id}
+              photoCount={state.photos.length}
+              settled={settled}
+            />
+          )}
+        </>
+      ) : (
+        <div className="lr-loading">
+          {failed ? (
+            t.failed
+          ) : !state ? (
+            t.loading
+          ) : adapter.addPhotos ? (
+            <button onClick={() => picker.current?.click()}>
+              <Plus />
+              {t.drop}
+            </button>
+          ) : (
+            t.empty
+          )}
+        </div>
+      )}
+      {toast && (
+        <div className="lr-toast" role="status">
+          {toast}
+        </div>
+      )}
+    </section>
+  );
+}

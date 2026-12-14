@@ -1,0 +1,13 @@
+{
+  "name": "@lookroom/registry",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./dist/index.js",
+    "./luts/*": "./luts/*"
+  },
+  "dependencies": {
+    "@lookroom/core": "workspace:*"
+  }
+}

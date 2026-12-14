@@ -1,110 +1,199 @@
-# Lookroom
+<div align="center">
+  <img src="./assets/symbol.png" alt="Lookroom Symbol" width="96" height="96" />
+  <h1>Lookroom</h1>
+  <p><strong>Agent-native, non-destructive photo color grading — without generative pixel distortion.</strong></p>
+  <p>Tell your AI agent the mood you want. Compare mathematical Lightroom-grade variants with an instant Before/After slider, fine-tune in seconds, and batch-export blog-ready photos.</p>
+  <p>
+    <code>Local-First CLI &amp; Studio</code> · <code>Deterministic f32 Engine (ΔE = 0.0 Parity)</code> · <code>Zero-Upload Cloud Web</code> · <code>MCP + Agent Skill</code> · <code>English &amp; 한국어 UI</code>
+  </p>
+  <p>
+    <strong>Language:</strong> English · <a href="./README.ko.md">한국어</a>
+  </p>
+</div>
 
-> **에이전트와 함께 만드는 비파괴 사진 색보정 오픈소스 CLI · Local Studio · MCP**  
-> 블로그·리뷰·여행 사진을 생성형 왜곡 없이 **포토샵/라이트룸과 동일한 결정론적 로직**으로 보정하고, Before/After 슬라이더로 즉각 비교·미세조정한다.
+<p align="center">
+  <img src="./assets/hero-banner.png" alt="Lookroom Studio Overview (Light & Dark)" width="100%" />
+</p>
+
+## See it in action
+
+<p align="center">
+  <img src="./assets/demo.gif" alt="Lookroom Before/After Split Slider, Variant Grid, Dark Mode & Export Demo" width="100%" />
+</p>
+
+<p align="center">
+  Drag the <code>&lt; &gt;</code> Before/After slider, compare 4 agent-crafted variants in a linked-zoom 2×2 grid, tweak mood on a 2D pad, switch between English &amp; Korean or Light &amp; Dark themes, and export blog-ready sRGB photos in one click.
+  <br />
+  <a href="./docs/PRD.md">Product Spec (PRD)</a> · <a href="./docs/ARCHITECTURE.md">Architecture</a> · <a href="./docs/UX_UI_SPEC.md">UX / UI Spec</a> · <a href="./docs/ROADMAP.md">Roadmap</a>
+</p>
 
 ---
 
-## 왜 만드는가?
+## Why Lookroom?
 
-여행이나 맛집을 다녀와 네이버 블로그·리뷰를 쓰려는데 사진이 마음에 들지 않는다.  
-어두운 실내 조명 때문에 음식이 누렇게 뜨거나, 역광으로 하늘만 하얗게 날아갔을 때 "시장에서 먹히는 예쁜 색감"으로 바꾸고 싶지만 다음 두 가지 벽에 부딪힌다.
+You come back from a great café, restaurant, or trip with 15 photos for your blog or review—but harsh indoor yellow lamps, crushed shadows, or flat exposure hold them back. Traditionally you hit two walls:
 
-1. **전문 보정 툴(Lightroom, Snapseed, Photoshop)의 높은 학습 장벽**: 노출·하이라이트·HSL·톤 커브 수십 개 슬라이더를 사진마다 직접 만지기 어렵다.
-2. **생성형 AI 이미지 편집의 한계**: 이미지를 다시 그려버려 음식 형태가 바뀌거나, 간판·메뉴판 글자가 깨지고, 블로그 포스팅 15장의 톤이 제각각이 된다.
+1. **Pro tools (Lightroom, Photoshop, Darktable)** bury you in dozens of technical sliders across every photo.
+2. **Generative AI editors** redraw your pixels—warping food textures, garbling cafe signs and menus, and breaking tonal consistency across a 15-photo post.
 
-**Lookroom의 해법:**  
-이미 쓰고 있는 AI 에이전트(Claude Code, Codex, Antigravity, Cursor 등)에게 **"이 맛집 사진들을 따뜻한 일본 카페 느낌으로 4가지 버전 뽑아줘"** 또는 **"보정 가이드랑 값만 추천해줘"**라고 말하면, 에이전트가 사진을 진단하고 레퍼런스를 찾아 **100% 수학적·비파괴 보정 레시피(`recipe.json`)**로 처리한다. 사용자는 로컬 스튜디오의 **Before/After 분할 슬라이더**에서 결과를 즉시 비교·미세조정하고, 네이버 블로그 최적화 스펙으로 한 번에 내보낸다.
+**Lookroom solves both:** your existing AI agent (Claude Code, Codex, Antigravity, Cursor) diagnoses lighting and color cast mathematically, picks from a curated look catalog, and builds **100% deterministic, non-destructive `recipe.json` edits**. You pick the winner on a clean Before/After slider, nudge Master Amount or the 2D Mood Pad if needed, and export the whole post with unified exposure and sRGB color management.
 
 ---
 
-## 핵심 설계 원칙
+## Two ways to use Lookroom
 
-| 원칙 | 설명 |
-|---|---|
-| **1. 로직 기반 비파괴 보정** | 생성형 픽셀 재생성이 아니라 Lightroom/Photoshop과 동일한 결정론적 파이프라인(노출·색온도·하이라이트/섀도우·톤 커브·8채널 HSL·3-Way 그레이딩·3D LUT `.cube`·그레인·비네팅·수평)으로 원본 디테일 100% 보존 |
-| **2. 두 가지 에이전트 협업 모드** | **① 자율주행 모드**: 에이전트가 레퍼런스를 찾아 3~6개 보정 변주(Variant)를 자동 생성·검증<br>**② 가이드·레시피 모드**: 문제 진단 + 보정 근거 + 파라미터 JSON 제안 → 원클릭 적용 및 수동 미세조정 |
-| **3. 즉각적인 Before/After UX** | 분할 슬라이더(`< >` 핸들, 라벨 배지, `Space`/`\` 홀드 원본 비교), 변주 2×2 그리드, 변주 A vs B 비교, 마스터 강도(Amount) 슬라이더 |
-| **4. HyperFrames 스타일 OSS 구조 (1순위)** | `npx lookroom` CLI + Local Studio 웹 UI + 편집 가능한 프리셋/LUT 레지스트리(`catalog`/`add`) + Agent Skill + MCP 서버. 브라우저 미리보기와 CLI 배치 렌더 결과 100% 일치 |
-| **5. Cloud Web 확장 (2순위)** | Local Studio UI와 WASM 보정 엔진을 그대로 웹서비스로 배포 — 원본 사진 업로드 없는 Zero-upload 로컬 처리 + 웹 AI 에이전트/레시피 공유 |
+### 1. Local-First OSS — CLI · Local Studio · MCP · Agent Skill (Priority 1)
 
----
+Built on the **HyperFrames open-source pattern** (`recipe.json` single source of truth, `--json` contracts, `Fix:` recovery hints, visual compare sheets, and bidirectional Human-Agent `history`):
 
-## 워크플로우 미리보기
-
-### 1) 에이전트 자율주행 & CLI 루프 (HyperFrames 패턴)
+- **Mode A — Agent Autopilot:** Ask *"Grade these 12 cafe photos in a clean white tone with 4 variations"*. Your agent runs `lookroom analyze`, builds 4 variants, visually self-checks `compare-sheet.png`, and hands you `http://127.0.0.1:4310` to compare & confirm.
+- **Mode B — Guided Recipe:** Ask *"What's wrong with this food photo and how should I grade it?"*. Your agent explains the diagnosis + formula (`Temp -6 · Shadows +32 · Yellow -30 · Food Orange +20`) and outputs a ready-to-apply `recipe.json`.
 
 ```bash
-# 1. 프로젝트 초기화 (사진 폴더 기준)
-npx lookroom init ./jeju-cafe-post
+# 1. Initialize a photo workspace
+lookroom init ./seongsu-cafe-post
 
-# 2. 사진 기술 진단 (히스토그램, 색편향, 클리핑, EXIF, 기울기)
-npx lookroom analyze ./photos/IMG_4021.jpg --json
+# 2. Technical diagnosis (histogram, color cast, clipping, EXIF, starter delta)
+lookroom analyze ./photos/cafe.jpg --json
 
-# 3. 레퍼런스 카탈로그 검색 및 로컬 설치
-npx lookroom catalog --query "화이트톤 카페 노란기 제거" --json
-npx lookroom add presets/cafe-clean-white
+# 3. Search & install editable presets or 3D LUTs locally
+lookroom catalog --query "white cafe" --json
+lookroom add cafe-clean-white
 
-# 4. 에이전트가 4개 변주(Variant) 레시피 생성 → 비교 시트 렌더링 (VLM 자체 검증용)
-npx lookroom compare ./photos/IMG_4021.jpg \
+# 4. Render a labeled comparison sheet (Original + 4 variants) for agent VLM self-check
+lookroom compare ./photos/cafe.jpg \
   --recipes variants.json \
   --out .lookroom/compare-sheet.png --json
 
-# 5. 로컬 스튜디오 실행 (Before/After 슬라이더 + 변주 선택 + 미세조정)
-npx lookroom studio --background
-# → http://127.0.0.1:4310 에서 즉시 확인
+# 5. Launch Local Studio (Before/After slider, 2x2 grid, 2D Mood Pad, Pro panel)
+lookroom studio --background
+# → http://127.0.0.1:4310
 
-# 6. 사용자가 스튜디오에서 손댄 값을 에이전트가 확인 후 이어서 작업
-npx lookroom history --since mine --who claude --json
+# 6. Agent reads your manual slider tweaks from Studio to continue seamlessly
+lookroom history --since mine --who claude --json
 
-# 7. 확정 레시피를 포스팅 전체 사진에 톤 통일 적용 + 네이버 블로그 스펙 내보내기
-npx lookroom export ./photos/*.jpg \
+# 7. Sync exposure across the whole post & export for Naver Blog / Instagram
+lookroom export ./photos/*.jpg \
   --recipe .lookroom/selected.recipe.json \
   --sync-exposure \
   --target naver-blog \
+  --width 1200 \
+  --thumbnail 1:1 \
   --out ./export/
 ```
 
-### 2) Before/After 비교 UI 레퍼런스
+### 2. Zero-Upload Cloud Web Studio (`apps/web`, Priority 2)
 
-<img src="./docs/assets/before-after-ui-reference.jpg" width="680" alt="Before/After Split Slider UI Reference" />
+No CLI or agent setup required—drop photos straight into your browser:
 
-- 중앙 `< >` 원형 핸들 드래그 + 캔버스 아무 곳이나 클릭해 즉시 분할 이동
-- 좌/우 상단 반투명 라벨 배지(`원본` / `변주 B · 따뜻한 포트라`) 및 분할선 근접 시 자동 페이드
-- 하단에 **Before/After 요약 + 핵심 변경 파라미터 칩**(`노란기 -30 · 그림자 +35 · 주황 +18`)과 **마스터 강도(0~150%)** 슬라이더 배치
+- **100% Zero-Upload Local Processing:** Photos never leave your device. The exact same deterministic Float32 engine runs inside a browser Web Worker with IndexedDB persistence.
+- **Built-in Web AI Copilot:** Type a mood in English or Korean (`"Warm Kodak Portra film"`, `"식욕 돋우는 맛집"`) to generate 4 tailored variants instantly offline—or optionally connect your own OpenAI / Anthropic / Gemini key (BYOK; sends only a 512px thumbnail + histogram JSON, never originals).
+- **My Recipes & Share Links:** Save your signature tones to IndexedDB and copy `#recipe=...` URLs to share interactive Before/After recipes without uploading any photo.
+- **Browser Batch ZIP Export:** Process an entire photo set with Exposure Sync, `966px`/`1200px` Naver Blog sizing, `1:1`/`3:2` cover thumbnails, and automatic EXIF/GPS stripping into a single ZIP download.
 
 ---
 
-## 대상 우선순위 & 아키텍처 요약
+## Deterministic Color Pipeline & Bit-Exact Parity
 
-```text
-[1순위: Open-Source Local-First (HyperFrames 모델)]
-  AI Agent (Claude Code / Codex / Antigravity / Cursor)
-      │  (Agent Skill 또는 MCP 또는 직접 Shell)
-      ▼
-  lookroom CLI (--json, Fix:, --plan, history, catalog/add)
-      ├── packages/core     : recipe.json 스키마, .xmp/.cube 변환, 진단(analyze)
-      ├── packages/engine   : 결정론적 f32 색보정 엔진 (Native CLI ⇄ Browser WASM 100% 일치)
-      ├── packages/studio   : Local Web UI (Before/After 슬라이더, 변주 스트립, 미세조정)
-      ├── packages/registry : 한국 블로그·필름·카테고리별 프리셋 & 3D LUT 카탈로그
-      └── packages/mcp      : CLI를 감싸는 경량 MCP 서버
+A common failure in photo tools is approximating previews in CSS/WebGL while exporting with a different CLI backend—making final exports look different from what you approved.
 
-[2순위: Cloud Web Service]
-  apps/web (packages/studio + packages/engine-wasm 재사용)
-      ├── 브라우저 로컬 Zero-upload 실시간 보정 (서버 이미지 처리 비용 0)
-      └── 웹 AI 보정 코파일럿(BYOK / 크레딧) + 레시피 저장·링크 공유
+Lookroom executes the **exact same pure TypeScript `Float32Array` scene-referred color pipeline** in both Node.js CLI and Browser Web Workers—verified across 5 test scenes × complex recipes in real Chromium vs Node with **max ΔE = 0.0 (bit-exact pixel parity)**:
+
+1. **Linearization & Geometry:** EXIF auto-orientation, IEC 61966-2.1 sRGB ⇄ Linear f32, Straighten (with automatic inscribed crop), Aspect Ratio Crop (`1:1`, `3:4`, `4:5`, `4:3`, `16:9`, Free).
+2. **Global Tone & Recovery:** Bradford/LMS White Balance (Temp / Tint), Exposure (`2^ev`), Edge-aware Highlights & Shadows (halo-free luminance mask), Whites / Blacks, S-curve Contrast, Monotonic Cubic Spline Tone Curves (Luma + R/G/B).
+3. **Local Detail:** Dehaze, Clarity, Texture.
+4. **Selective Color:** 8-Channel HSL Mixer (Red / Orange / Yellow / Green / Aqua / Blue / Purple / Magenta), 3-Way Color Grading (Shadows / Midtones / Highlights), **3D LUT (`.cube`) Tetrahedral Interpolation**, skin-safe Vibrance & Saturation.
+5. **Finishing & Master Amount:** Unsharp Mask Sharpening, smooth deterministic Seeded Film Grain, Radial Vignette, Global Master `Amount` (`0%–150%`), and sRGB IEC61966-2.1 output encoding.
+
+Lightroom ecosystem compatibility is built in via `lookroom convert`: **bidirectional Lightroom `.xmp` ⇄ `recipe.json`** and **`recipe.json` → `.cube` 3D LUT baking**.
+
+---
+
+## Built-in Catalog & Blog Export Presets
+
+- **12 Curated Starter Presets** (bilingual EN/KO metadata, validated against Zod schema):
+  - Flagship 4: `cafe-clean-white`, `food-appetizing-warm`, `film-kodak-portra`, `travel-fuji-fresh`
+  - Scene Variants 8: `food-korean-vivid`, `cafe-wood-cozy`, `dessert-pastel-soft`, `portrait-backlit-airy`, `night-city-cinematic`, `travel-jeju-ocean`, `film-classic-chrome`, `product-clean-review`
+- **3 Built-in 17³ `.cube` 3D LUTs:** `portra-warm.cube`, `fuji-fresh.cube`, `clean-cafe.cube`
+- **Naver Blog (SmartEditor ONE) Export Spec (`--target naver-blog`):** `966px` or `1200px` width (prevents server recompression blur), forced `sRGB` ICC profile, JPEG 88–92%, optional `1:1` or `3:2` cover thumbnail, GPS EXIF stripped by default, and `--sync-exposure` multi-photo tone unification.
+
+---
+
+## Installation & Development
+
+**Prerequisites:** Node.js `20+` and `pnpm` `10+`.
+
+```bash
+# 1. Clone and install dependencies
+git clone https://github.com/roydude/lookroom.git
+cd lookroom
+pnpm install
+
+# 2. Build all workspaces (core, engine, registry, cli, mcp, studio, web)
+pnpm build
+
+# 3. Run typecheck and automated test suite (incl. Node ⇄ Browser parity & MCP protocol tests)
+pnpm typecheck
+pnpm test
+
+# 4. Run Local Studio on any photo folder
+node packages/cli/dist/bin.js init ./my-photos
+node packages/cli/dist/bin.js studio
+
+# 5. Or launch the Priority 2 Zero-Upload Cloud Web App locally
+pnpm --filter @lookroom/web dev
+```
+
+### AI Agent Integrations
+
+- **Agent Skill (`skills/lookroom/SKILL.md`):** Drop into Claude Code, Codex, Antigravity, or Cursor skills directory for closed-loop diagnosis → multi-variant generation → visual compare sheet self-verification → Studio handoff.
+- **Local `stdio` MCP Server (`lookroom mcp`):** Exposes 8 tools (`analyze_photo`, `search_presets`, `generate_variants`, `render_compare_sheet`, `apply_recipe`, `open_studio`, `get_studio_changes`, `export_photos`) with direct PNG compare-sheet image blocks for vision-capable MCP clients.
+
+```json
+{
+  "mcpServers": {
+    "lookroom": {
+      "command": "npx",
+      "args": ["-y", "@lookroom/mcp"]
+    }
+  }
+}
 ```
 
 ---
 
-## 문서 목차
+## Project Structure
 
-Lookroom의 제품 기획·아키텍처·UX/UI·레퍼런스·개발 로드맵 문서입니다.
+```text
+lookroom/
+├── packages/
+│   ├── core/        # recipe.json v1 Zod schema, KO/EN summary chips, analyzer, .xmp/.cube converters, history
+│   ├── engine/      # Deterministic Float32 color pipeline (bit-exact Node + Browser) + sharp I/O & compare sheet
+│   ├── registry/    # 12 curated presets & 3 built-in .cube 3D LUTs with bilingual search
+│   ├── cli/         # HyperFrames-style CLI (13 commands) + Local Studio HTTP/WebSocket backend
+│   ├── studio/      # Reusable React + Vite Studio UI (Before/After slider, 2x2 grid, Mood Pad, Pro controls, EN/KO)
+│   └── mcp/         # Lightweight local stdio MCP server (8 tools)
+├── apps/
+│   └── web/         # Priority 2 Zero-Upload Cloud Web App (IndexedDB, Web AI Copilot, Share links, ZIP export)
+├── skills/
+│   └── lookroom/    # Agent Skill (SKILL.md + Korean blog style & recipe schema references)
+├── assets/          # Brand symbol, hero banner, and live studio demo GIF
+└── docs/            # PRD, Architecture, UX/UI Spec, References, and Roadmap
+```
 
-| 문서 | 내용 |
+## Keyboard Shortcuts (Studio)
+
+| Shortcut | Action |
 |---|---|
-| [docs/PRD.md](./docs/PRD.md) | 문제 정의, 타겟 페르소나, 2가지 에이전트 협업 모드, 한국 블로그 도메인 요구사항, 기능 우선순위 |
-| [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | HyperFrames 패턴 이식, 엔진 Parity 전략(CLI⇄Browser 100% 일치), `recipe.json` 스키마, CLI·MCP·Skill·Cloud 구조 |
-| [docs/UX_UI_SPEC.md](./docs/UX_UI_SPEC.md) | 첨부 레퍼런스 기반 Before/After 슬라이더, 변주 탐색(스트립/2×2/A vs B), 초보/고급 미세조정 패널, 단축키·접근성 스펙 |
-| [docs/REFERENCES.md](./docs/REFERENCES.md) | 수집된 오픈소스 색보정 엔진, AI 사진 보정 MCP/논문(MonetGPT·JarvisArt 등), HyperFrames 구조, 한국 블로그 4대 스타일·네이버 스펙, UI 컴포넌트 레퍼런스 |
-| [docs/ROADMAP.md](./docs/ROADMAP.md) | Phase 0~3 단계별 개발 로드맵, 완료 기준(Acceptance Criteria), 기술 리스크 및 대응 전략 |
+| `Space` / `\` (Hold) | View full-frame Original |
+| `←` / `→` (`Shift` for 10%) | Move split divider |
+| `Home` / `End` | Jump divider to 0% / 100% |
+| `1` – `6` | Switch between variants 1–6 |
+| `G` | Toggle Split Compare ⇄ 2×2 Survey Grid |
+| `C` | Toggle Original vs Variant ⇄ Variant A vs B |
+| `Cmd/Ctrl + Z` / `Shift + Z` | Undo / Redo |
+| `Cmd/Ctrl + E` | Open Export modal |
+
+## License
+
+MIT — see [LICENSE](./LICENSE).

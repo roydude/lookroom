@@ -1,0 +1,160 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createDefaultRecipe, mergeRecipe } from '@lookroom/core';
+import { i18n, summary, variantName } from '../src/i18n.js';
+import { mood, nudge, shortcut, splitKey } from '../src/controls.js';
+import { Slider } from '../src/Slider.js';
+import { createLocalStudioAdapter } from '../src/adapter.js';
+import { createStudioRenderer } from '../src/renderer.js';
+const base = createDefaultRecipe();
+const variant = {
+  id: 'a',
+  photoId: 'p',
+  name: '카페',
+  recipe: mergeRecipe(base, {
+    id: 'cafe',
+    name: '카페',
+    nameEn: 'Cafe',
+    summary: '맑아요',
+    summaryEn: 'Clean',
+  }),
+};
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+it('keeps both dictionaries complete and preserves custom names', () => {
+  expect(Object.keys(i18n.ko).sort()).toEqual(Object.keys(i18n.en).sort());
+  for (const labels of Object.values(i18n)) expect(Object.values(labels).every(Boolean)).toBe(true);
+  expect(variantName(variant, 'en')).toBe('Cafe');
+  expect(variantName({ ...variant, name: 'A' }, 'en')).toBe('A');
+  expect(summary(variant, 'ko')).toBe('맑아요');
+  expect(summary(variant, 'en')).toBe('Clean');
+});
+it('maps the mood pad relative to the chosen look without drift', () => {
+  expect(mood(base, 0, 0)).toEqual(base);
+  expect(mood(base, 1, 1)).toMatchObject({
+    color: { temperature: 32 },
+    light: { exposure: 0.85, shadows: 36, contrast: -16 },
+  });
+  expect(mood(mergeRecipe(base, { color: { temperature: -95 } }), -1, -1).color.temperature).toBe(-100);
+  expect(nudge(nudge(base, 'yellowLess'), 'yellowLess')).toMatchObject({
+    color: { temperature: -6 },
+    hsl: { yellow: { s: -20 } },
+  });
+  expect(nudge(base, 'filmFeel').curves.luma[0][1]).toBe(0.02);
+  expect(base.curves.luma[0][1]).toBe(0);
+});
+it('moves the divider in bounded steps and exposes the full original at Home', () => {
+  expect(splitKey('Home', 0.5, false)).toBe(1);
+  expect(splitKey('End', 0.5, false)).toBe(0);
+  expect(splitKey('ArrowLeft', 0.5, true)).toBe(0.4);
+  expect(splitKey('ArrowRight', 0.5, false)).toBe(0.52);
+  expect(splitKey('ArrowRight', 0.99, false)).toBe(1);
+});
+it('ignores editing fields and distinguishes history and hold shortcuts', () => {
+  const keys = { key: 'Z', metaKey: true, ctrlKey: false, altKey: false, shiftKey: true };
+  expect(shortcut(keys, 'DIV')).toBe('redo');
+  for (const tag of ['input', 'TEXTAREA', 'SELECT']) expect(shortcut(keys, tag)).toBeUndefined();
+  expect(shortcut({ ...keys, key: ' ', metaKey: false }, 'DIV')).toBe('hold');
+  expect(shortcut({ ...keys, key: 'e' }, 'DIV')).toBe('export');
+});
+it('renders a labelled master slider with a percentage readout', () => {
+  const html = renderToStaticMarkup(
+    createElement(Slider, {
+      label: i18n.ko.amount,
+      value: 93,
+      min: 0,
+      max: 150,
+      unit: '%',
+      onChange: () => {},
+    }),
+  );
+  expect(html).toContain('aria-valuetext="93%"');
+  expect(html).toContain('max="150"');
+  expect(html).toContain('보정 강도');
+});
+it('wires local paths, WebSocket edit confirmation, reconnect and HTTP fallback', async () => {
+  vi.useFakeTimers();
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ variants: [variant] })));
+  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('location', { href: 'http://localhost:4310/' });
+  const sockets: Socket[] = [];
+  class Socket {
+    readyState = 1;
+    send = vi.fn();
+    close = vi.fn();
+    onmessage!: (e: { data: string }) => void;
+    onclose!: () => void;
+    constructor(public url: string) {
+      sockets.push(this);
+    }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  const adapter = createLocalStudioAdapter();
+  await adapter.loadProxy('a b');
+  await adapter.loadThumbnail('p');
+  await adapter.loadLut('luts/a.cube');
+  expect(fetch).toHaveBeenCalledWith('/api/photos/a%20b/original?proxy=1', {});
+  expect(fetch).toHaveBeenCalledWith('/api/photos/p/thumbnail', {});
+  expect(fetch).toHaveBeenCalledWith('/api/luts/luts%2Fa.cube', {});
+  const off = adapter.subscribe!(vi.fn());
+  const ws = sockets[0];
+  expect(String(ws.url)).toBe('ws://localhost:4310/ws');
+  const update = adapter.updateVariant('a', { recipe: { amount: 1 } });
+  expect(JSON.parse(ws.send.mock.calls[0][0])).toEqual({
+    type: 'update_variant',
+    id: 'a',
+    recipe: { amount: 1 },
+  });
+  ws.onmessage({ data: JSON.stringify({ type: 'workspace_updated', revision: 3, addedVariants: [] }) });
+  expect((await update).variants).toEqual([variant]);
+  ws.readyState = 3;
+  ws.onclose();
+  await adapter.updateVariant('a', { recipe: { amount: 0.3 } });
+  expect(fetch).toHaveBeenCalledWith('/api/variants/a', expect.objectContaining({ method: 'PUT' }));
+  vi.advanceTimersByTime(500);
+  expect(sockets).toHaveLength(2);
+  off();
+  expect(sockets[1].close).toHaveBeenCalled();
+});
+it('coalesces obsolete renders, refines the latest and reuses its LUT', async () => {
+  vi.useFakeTimers();
+  const worker = { postMessage: vi.fn(), terminate: vi.fn(), onmessage: (_e: unknown) => {} };
+  vi.stubGlobal(
+    'Worker',
+    class {
+      constructor() {
+        return worker;
+      }
+    },
+  );
+  const loadLut = vi.fn(async () => 'cube');
+  const renderer = createStudioRenderer(
+    { ...createLocalStudioAdapter(), loadProxy: async () => new Blob(), loadLut },
+    'p',
+    vi.fn(),
+    vi.fn(),
+  );
+  await Promise.resolve();
+  const frame = () => worker.onmessage({ data: { image: {} } });
+  frame();
+  for (const amount of [0.5, 0.6, 0.7])
+    renderer.request(
+      [{ ...variant, recipe: mergeRecipe(base, { amount, lut: { src: 'x', intensity: 1 } }) }],
+      ['a'],
+    );
+  await Promise.resolve();
+  frame();
+  frame();
+  vi.advanceTimersByTime(120);
+  expect(loadLut).toHaveBeenCalledTimes(1);
+  expect(worker.postMessage.mock.calls.slice(1).map(([job]) => [job.recipe.amount, job.edge])).toEqual([
+    [0.5, 360],
+    [0.7, 360],
+    [0.7, 0],
+  ]);
+  renderer.dispose();
+  expect(worker.terminate).toHaveBeenCalled();
+});
