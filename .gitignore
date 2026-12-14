@@ -1,0 +1,32 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Dependencies & Build
+node_modules/
+dist/
+build/
+.vite/
+.turbo/
+*.tsbuildinfo
+
+# Rust / WASM
+target/
+pkg/
+*.node
+
+# Env & Logs
+.env
+.env.local
+.env.*.local
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Lookroom runtime artifacts
+.lookroom/cache/
+.lookroom/proxies/
+export/
