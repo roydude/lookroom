@@ -9,6 +9,7 @@ import type {
   UpdateVariant,
 } from '@lookroom/cli/contract';
 import type { Recipe } from '@lookroom/core';
+export { withoutVariant } from '@lookroom/cli/contract';
 export type Format = 'xmp' | 'cube';
 type StateResult = Promise<StudioState>;
 export interface StudioAdapter {
@@ -20,6 +21,7 @@ export interface StudioAdapter {
   loadLut(name: string): Promise<string>;
   select(selection: Partial<Selection>): StateResult;
   addVariant(input: AddVariant): StateResult;
+  deleteVariant(id: string): StateResult;
   updateVariant(id: string, input: UpdateVariant): StateResult;
   syncTone(syncExposure: boolean): StateResult;
   history(action: 'undo' | 'redo'): StateResult;
@@ -30,12 +32,18 @@ export interface StudioAdapter {
   subscribe?(listener: (event: ServerMessage | null) => void): () => void;
 }
 export function createLocalStudioAdapter(base = ''): StudioAdapter {
-  async function request(path: string, data?: unknown, method = 'POST') {
+  async function request(path: string, data?: unknown, method?: string) {
     const res = await fetch(
       base + '/api/' + path,
       data === undefined
-        ? {}
-        : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) },
+        ? method
+          ? { method }
+          : {}
+        : {
+            method: method ?? 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data),
+          },
     );
     if (!res.ok) throw Error((await res.json()).error);
     return res;
@@ -53,6 +61,7 @@ export function createLocalStudioAdapter(base = ''): StudioAdapter {
     loadLut: async (name) => (await request('luts/' + encodeURIComponent(name))).text(),
     select: (selection) => json('state/selection', selection, 'PUT'),
     addVariant: (input) => json('variants', input),
+    deleteVariant: (id) => json('variants/' + encodeURIComponent(id), undefined, 'DELETE'),
     updateVariant(id, input) {
       const put = () => json('variants/' + encodeURIComponent(id), input, 'PUT');
       const ws = socket;

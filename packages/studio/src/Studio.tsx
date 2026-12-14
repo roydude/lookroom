@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback, type ReactNode } from 'react';
 import {
   Columns2,
   LayoutGrid,
@@ -19,7 +19,7 @@ import type { StudioAdapter } from './adapter.js';
 import { i18n, variantName, type Locale } from './i18n.js';
 import { useWorkspace } from './workspace.js';
 import { createStudioRenderer, type Frames } from './renderer.js';
-import { Compare, Grid, Picture } from './Compare.js';
+import { Compare, Grid, Picture, VariantMenu } from './Compare.js';
 import { Inspector } from './Inspector.js';
 import { ExportDialog } from './Export.js';
 import { shortcut } from './controls.js';
@@ -85,6 +85,17 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
   const left = variants.find((v) => v.id === state?.compareTarget),
     right = hover ? variants.find((v) => v.id === hover) : active;
   const grid = state?.compareMode === 'grid';
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number }>();
+  const closeMenu = useCallback(() => setMenu(undefined), []);
+  function openMenu(event: React.MouseEvent, id: string) {
+    event.preventDefault();
+    preview(undefined);
+    setMenu({ id, x: event.clientX, y: event.clientY });
+  }
+  const target = menu?.id === 'draft' ? active : variants.find((v) => v.id === menu?.id);
+  useEffect(() => {
+    if (menu && !target) closeMenu();
+  }, [menu, target, closeMenu]);
   const renderer = useRef<ReturnType<typeof createStudioRenderer> | undefined>(undefined);
   const strip = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -165,7 +176,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
       const el = e.target as HTMLElement;
-      if (!photo || modal || el.isContentEditable || e.defaultPrevented) return;
+      if (!photo || modal || menu || el.isContentEditable || e.defaultPrevented) return;
       const key = shortcut(e, el.tagName);
       if (!key) return;
       e.preventDefault();
@@ -345,6 +356,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
                 frames={frames}
                 locale={locale}
                 choose={choose}
+                openMenu={openMenu}
                 hold={hold}
               />
             ) : badImage && !frames.size ? (
@@ -361,6 +373,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
                   key={v?.id ?? 'original'}
                   title={variantName(v, locale)}
                   className="lr-tile"
+                  onContextMenu={v ? (e) => openMenu(e, v.id) : undefined}
                   aria-pressed={active === v}
                   onMouseEnter={() => preview(v?.id ?? 'original')}
                   onMouseLeave={() => preview(undefined)}
@@ -372,7 +385,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
               ))}
               <button
                 className="lr-add"
-                title={t.duplicate}
+                title={t.variant}
                 onClick={() =>
                   run(() =>
                     adapter.addVariant(
@@ -458,6 +471,26 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
             t.empty
           )}
         </div>
+      )}
+      {menu && target && (
+        <VariantMenu
+          x={menu.x}
+          y={menu.y}
+          locale={locale}
+          close={closeMenu}
+          pending={target.id === 'draft'}
+          duplicate={() => {
+            closeMenu();
+            run(() => adapter.addVariant({ duplicateOf: target.id }));
+          }}
+          remove={() => {
+            closeMenu();
+            run(
+              () => adapter.deleteVariant(target.id),
+              () => notify(t.deleted),
+            );
+          }}
+        />
       )}
       {toast && (
         <div className="lr-toast" role="status">

@@ -30,7 +30,26 @@ export interface StudioState extends Selection {
   historyCount: number;
   revision: number;
 }
+export function withoutVariant(state: StudioState, id: string): StudioState {
+  const removed = state.variants.find((v) => v.id === id);
+  if (!removed) throw Error('Variant not found');
+  const siblings = state.variants.filter((v) => v.photoId === removed.photoId);
+  const index = siblings.indexOf(removed);
+  const fallback = siblings[index - 1]?.id ?? siblings[index + 1]?.id ?? null;
+  const activeVariantId = state.activeVariantId === id ? fallback : state.activeVariantId;
+  return {
+    ...state,
+    variants: state.variants.filter((v) => v.id !== id),
+    photos: state.photos.map((p) => (p.activeVariantId === id ? { ...p, activeVariantId: fallback } : p)),
+    activeVariantId,
+    compareTarget:
+      state.compareTarget === id || state.compareTarget === activeVariantId
+        ? 'original'
+        : state.compareTarget,
+  };
+}
 export interface Edit {
+  index?: number;
   before: Variant | null;
   after: Variant | null;
   changes: Change[];
@@ -91,6 +110,7 @@ export interface StudioApi {
   'GET /api/luts/:name': Endpoint<never, string>;
   'PUT /api/state/selection': Endpoint<Partial<Selection>>;
   'PUT /api/variants/:id': Endpoint<UpdateVariant>;
+  'DELETE /api/variants/:id': Endpoint<never>;
   'POST /api/variants': Endpoint<AddVariant>;
   'POST /api/sync-tone': Endpoint<{ syncExposure?: boolean }>;
   'POST /api/export': Endpoint<ExportRequest, { manifest: ManifestItem[] }>;

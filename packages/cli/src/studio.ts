@@ -11,6 +11,7 @@ import { decodeImageFile } from '@lookroom/engine';
 import { analyze, batch, convert, cubeText, exportSchema, items, synced } from './media.js';
 import {
   applyEdits,
+  deleteVariant,
   current,
   edit,
   folder,
@@ -102,7 +103,7 @@ export async function createStudioServer(options: StudioOptions = {}) {
     const addedVariants = s.variants.filter((v) => !last.variants.some((x) => x.id === v.id));
     last = s;
     const summary = addedVariants.length
-      ? '새 변주 ' + addedVariants.length + '개를 추가했어요'
+      ? '새 보정안 ' + addedVariants.length + '개를 추가했어요'
       : '작업 내용을 업데이트했어요';
     for (const client of ws.clients)
       send(client, { type: 'workspace_updated', summary, addedVariants, revision: s.revision });
@@ -282,6 +283,12 @@ export async function createStudioServer(options: StudioOptions = {}) {
       }
       if (method === 'PUT' && path === '/api/state/selection')
         return json(await dispatch({ type: 'selection', selection: await body(req) }));
+      const deletion = path.match(/^\/api\/variants\/([^/]+)$/);
+      if (method === 'DELETE' && deletion) {
+        const state = await mutate(root, (s) => deleteVariant(s, decodeURIComponent(deletion[1])), 'user');
+        notify(state);
+        return json(state);
+      }
       if (method === 'PUT' && path.startsWith('/api/variants/')) {
         const data = await body(req);
         return json(

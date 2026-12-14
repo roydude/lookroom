@@ -5,6 +5,7 @@ import { createDefaultRecipe, mergeRecipe } from '@lookroom/core';
 import { i18n, summary, variantName } from '../src/i18n.js';
 import { mood, nudge, shortcut, splitKey } from '../src/controls.js';
 import { Slider } from '../src/Slider.js';
+import { VariantMenu } from '../src/Compare.js';
 import { createLocalStudioAdapter } from '../src/adapter.js';
 import { createStudioRenderer } from '../src/renderer.js';
 const base = createDefaultRecipe();
@@ -27,10 +28,32 @@ afterEach(() => {
 it('keeps both dictionaries complete and preserves custom names', () => {
   expect(Object.keys(i18n.ko).sort()).toEqual(Object.keys(i18n.en).sort());
   for (const labels of Object.values(i18n)) expect(Object.values(labels).every(Boolean)).toBe(true);
+  expect(i18n.ko).toMatchObject({ variant: '추가', delete: '삭제', deleted: '보정안을 삭제했어요' });
+  expect(i18n.en).toMatchObject({ variant: 'Add', delete: 'Delete', deleted: 'Look deleted' });
+  expect(Object.values(i18n.ko).join('')).not.toContain('변주');
   expect(variantName(variant, 'en')).toBe('Cafe');
   expect(variantName({ ...variant, name: 'A' }, 'en')).toBe('A');
   expect(summary(variant, 'ko')).toBe('맑아요');
   expect(summary(variant, 'en')).toBe('Clean');
+});
+it('renders a localized menu with duplicate and delete actions', () => {
+  for (const locale of ['ko', 'en'] as const) {
+    const html = renderToStaticMarkup(
+      createElement(VariantMenu, {
+        locale,
+        x: 0,
+        y: 0,
+        pending: false,
+        close: vi.fn(),
+        duplicate: vi.fn(),
+        remove: vi.fn(),
+      }),
+    );
+    expect(html).toContain('role="menu"');
+    expect(html.match(/role="menuitem"/g)).toHaveLength(2);
+    expect(html).toContain(i18n[locale].duplicate);
+    expect(html).toContain(i18n[locale].delete);
+  }
 });
 it('maps the mood pad relative to the chosen look without drift', () => {
   expect(mood(base, 0, 0)).toEqual(base);
@@ -99,6 +122,8 @@ it('wires local paths, WebSocket edit confirmation, reconnect and HTTP fallback'
   expect(fetch).toHaveBeenCalledWith('/api/photos/a%20b/original?proxy=1', {});
   expect(fetch).toHaveBeenCalledWith('/api/photos/p/thumbnail', {});
   expect(fetch).toHaveBeenCalledWith('/api/luts/luts%2Fa.cube', {});
+  await adapter.deleteVariant('a b');
+  expect(fetch).toHaveBeenCalledWith('/api/variants/a%20b', { method: 'DELETE' });
   const off = adapter.subscribe!(vi.fn());
   const ws = sockets[0];
   expect(String(ws.url)).toBe('ws://localhost:4310/ws');

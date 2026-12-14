@@ -70,8 +70,22 @@ it('serves the Vite SPA and renders the same proxy pixels in the worker', async 
         await page.locator('.lr-hold').waitFor();
         await page.keyboard.up('Space');
         await page.keyboard.press('g');
-        await page.locator('.lr-grid button').nth(1).click();
+        const card = page.locator('.lr-grid button').nth(1);
+        await card.click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Delete' }).click();
+        await page.getByText('Look deleted').waitFor();
+        expect((await adapter.loadState()).variants.map((v) => v.id)).not.toContain(state.activeVariantId);
+        await page.keyboard.press('Control+z');
+        await page.locator('.lr-grid button').nth(2).waitFor();
+        await card.click();
         await page.locator('.lr-handle').waitFor();
+        const tile = page.locator('.lr-strip .lr-tile').nth(1);
+        await tile.click({ button: 'right' });
+        await page.keyboard.press('Escape');
+        await page.getByRole('menu').waitFor({ state: 'hidden' });
+        await tile.click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Duplicate' }).click();
+        await page.locator('.lr-strip .lr-tile').nth(3).waitFor();
         expect(errors).toEqual([]);
       } finally {
         await browser.close();

@@ -10,6 +10,7 @@ import sharp from 'sharp';
 import { presets } from '@lookroom/registry';
 import { parseCubeLut } from '@lookroom/core';
 import { runCli, createStudioServer } from '../src/index.js';
+import { deleteVariant, mutate, rewind, readState } from '../src/workspace.js';
 import type { StudioState, ServerMessage } from '../src/contract.js';
 let dir: string;
 const file = (p: string) => join(dir, p);
@@ -117,6 +118,19 @@ it('protects originals and formats binary errors', () => {
   expect(error.stderr).toMatch(/^✗ .*distinct.*\nFix: lookroom /);
   expect(JSON.parse(invoke(...args, '--json').stdout)).toMatchObject({ ok: false, fix: expect.any(String) });
 });
+it('restores a deleted look on an inactive photo without changing the current photo', async () => {
+  await cli('init');
+  const { variantId } = await cli('apply', 'b.jpg', '--recipe', 'r.json');
+  await cli('apply', 'a.jpg', '--recipe', 'r.json');
+  const before = await readState(dir);
+  const deleted = await mutate(dir, (s) => deleteVariant(s, variantId), 'user');
+  expect(deleted.activeVariantId).toBe(before.activeVariantId);
+  expect(deleted.photos[1].activeVariantId).toBeNull();
+  const restored = await rewind(dir, 'undo', 'user');
+  expect(restored.photos).toEqual(before.photos);
+  expect(restored.variants).toEqual(before.variants);
+  expect((await rewind(dir, 'redo', 'user')).variants).toEqual(deleted.variants);
+});
 it('coordinates CLI, HTTP and WS edits, selection, sync, undo and redo', async () => {
   await cli('init');
   const server = await createStudioServer({ cwd: dir, port: 0 });
@@ -147,6 +161,31 @@ it('coordinates CLI, HTTP and WS edits, selection, sync, undo and redo', async (
     const { variants } = await cli('compare', 'a.jpg', '--recipes', 'v.json');
     await added;
     const id = variants[0].id;
+    const selectionUpdated = event();
+    const before = await api('state/selection', 'PUT', { compareTarget: variants[2].id });
+    await selectionUpdated;
+    const broadcast = event();
+    const removed = await api('variants/' + id, 'DELETE');
+    expect(await broadcast).toMatchObject({
+      type: 'workspace_updated',
+      revision: removed.revision,
+      addedVariants: [],
+    });
+    expect(removed.variants).toEqual(before.variants.slice(1));
+    expect(removed.activeVariantId).toBe(variants[1].id);
+    expect(removed.photos[0].activeVariantId).toBe(variants[1].id);
+    expect(JSON.parse((await read('.lookroom/history.jsonl')).trim().split('\n').at(-1)!)).toMatchObject({
+      actor: 'user',
+      edits: [{ before: variants[0], after: null }],
+    });
+    const restored = await api('history/undo', 'POST');
+    expect(restored.variants).toEqual(before.variants);
+    expect(restored.photos).toEqual(before.photos);
+    expect(restored.activeVariantId).toBe(id);
+    expect((await api('history/redo', 'POST')).variants).toEqual(removed.variants);
+    await api('history/undo', 'POST');
+    expect((await api('variants/' + variants[2].id, 'DELETE')).compareTarget).toBe('original');
+    expect((await api('history/undo', 'POST')).compareTarget).toBe(variants[2].id);
     await cli('history', 'begin', '--who', 'codex');
     const updated = event();
     await api('variants/' + id, 'PUT', { recipe: { hsl: { yellow: { s: -39 } } } });

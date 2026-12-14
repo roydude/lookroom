@@ -3,6 +3,7 @@ import { readFile, writeFile, rename, mkdir, readdir, appendFile, truncate, stat
 import { join, resolve, basename, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import lockfile from 'proper-lockfile';
+import { withoutVariant } from './contract.js';
 import { createDefaultRecipe, diffRecipes, type Recipe } from '@lookroom/core';
 import type { Photo, Variant, StudioState, Selection, RecordEntry, Edit } from './contract.js';
 export const folder = (root: string) => join(root, '.lookroom');
@@ -77,11 +78,17 @@ export function edit(before: Variant | null, after: Variant | null): Edit {
     changes: diffRecipes(before?.recipe ?? createDefaultRecipe(), after?.recipe ?? createDefaultRecipe()),
   };
 }
+export function deleteVariant(s: StudioState, id: string) {
+  const v = variant(s, id);
+  const index = s.variants.indexOf(v);
+  Object.assign(s, withoutVariant(s, id));
+  return [{ ...edit(v, null), index }];
+}
 export function applyEdits(s: StudioState, edits: Edit[]) {
-  for (const { before, after } of edits) {
+  for (const { before, after, index } of edits) {
     const v = after ?? before!;
     const i = s.variants.findIndex((x) => x.id === v.id);
-    if (i < 0 && after) s.variants.push(after);
+    if (i < 0 && after) s.variants.splice(index ?? s.variants.length, 0, after);
     else if (after) s.variants[i] = after;
     else if (i >= 0) s.variants.splice(i, 1);
     const p = selected(s, v.photoId);
@@ -202,7 +209,7 @@ export function rewind(root: string, action: 'undo' | 'redo', actor: string) {
         ? e.edits
             .slice()
             .reverse()
-            .map((x) => edit(x.after, x.before))
+            .map((x) => ({ ...edit(x.after, x.before), index: x.index }))
         : e.edits;
       applyEdits(s, edits);
       // Restore the prior binding of every affected photo, including batch sync targets.

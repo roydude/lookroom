@@ -744,6 +744,25 @@
     height: 10px;
     border-width: 2px;
   }
+  & .lr-variant-menu {
+    position: fixed;
+    z-index: 7;
+    display: grid;
+    width: min(148px, 100vw);
+    padding: 4px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: 0 6px 22px rgb(0 0 0 / 16%);
+    & button {
+      justify-content: flex-start;
+      padding: 7px 10px;
+    }
+    & .lr-delete:is(:hover, :focus-visible) {
+      color: light-dark(#b42332, #ff969b);
+      background-color: rgb(210 45 55 / 9%);
+    }
+  }
   & .lr-toast {
     position: absolute;
     bottom: 22px;

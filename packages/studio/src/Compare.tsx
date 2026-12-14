@@ -141,12 +141,78 @@ export function Compare({ locale, photo, frames, left, right, split, setSplit, s
     </div>
   );
 }
+export function VariantMenu({
+  x,
+  y,
+  locale,
+  close,
+  duplicate,
+  remove,
+  pending,
+}: {
+  pending: boolean;
+  x: number;
+  y: number;
+  locale: Locale;
+  close: () => void;
+  duplicate: () => void;
+  remove: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const t = i18n[locale];
+  useLayoutEffect(() => {
+    const menu = ref.current!;
+    const { width, height } = menu.getBoundingClientRect();
+    menu.style.left = Math.max(0, Math.min(x, window.innerWidth - width - 6)) + 'px';
+    menu.style.top = Math.max(0, Math.min(y, window.innerHeight - height - 6)) + 'px';
+    (pending ? menu : menu.querySelector('button')!).focus({ preventScroll: true });
+    function outside(e: Event) {
+      if (!menu.contains(e.target as Node)) close();
+    }
+    window.addEventListener('pointerdown', outside, true);
+    window.addEventListener('focusin', outside);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('blur', close);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('focusin', outside);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('blur', close);
+      window.removeEventListener('resize', close);
+    };
+  }, [x, y, close, pending]);
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      tabIndex={-1}
+      className="lr-variant-menu"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') close();
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const [first, last] = Array.from(e.currentTarget.querySelectorAll('button'));
+          (e.target === first ? last : first).focus();
+        }
+      }}
+    >
+      <button role="menuitem" disabled={pending} onClick={duplicate}>
+        {t.duplicate}
+      </button>
+      <button role="menuitem" disabled={pending} className="lr-delete" onClick={remove}>
+        {t.delete}
+      </button>
+    </div>
+  );
+}
 export function Grid({
   activeId,
   variants,
   frames,
   locale,
   choose,
+  openMenu,
   hold,
 }: {
   activeId?: string;
@@ -154,6 +220,7 @@ export function Grid({
   frames: Frames;
   locale: Locale;
   choose: (id: string | null) => void;
+  openMenu: (event: React.MouseEvent, id: string) => void;
   hold: boolean;
 }) {
   const t = i18n[locale];
@@ -215,7 +282,9 @@ export function Grid({
                 width: `min((100cqw - ${(columns - 1) * 10}px) / ${columns}, (100cqh - ${(rows - 1) * 10}px) / ${rows} * ${ratio})`,
               }}
               key={v?.id ?? 'original'}
+              onContextMenu={v ? (e) => openMenu(e, v.id) : undefined}
               onPointerDown={(e) => {
+                if (e.button !== 0) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
                 start.current = { x: e.clientX, y: e.clientY, dx: view.x, dy: view.y, moved: false };
               }}

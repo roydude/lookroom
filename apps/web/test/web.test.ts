@@ -100,6 +100,28 @@ it('supports session history, recipe reuse, photo selection and exposure sync wi
   expect(adapter.myRecipes).toHaveLength(0);
   await expect(adapter.addPhotos([new File(['x'], 'x.txt', { type: 'text/plain' })])).rejects.toThrow(/JPEG/);
 });
+it('persists look deletion and restores order and bindings on undo', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const adapter = new BrowserStudioAdapter(sample);
+  const { variants } = await adapter.loadState();
+  const before = await adapter.select({ activeVariantId: variants[1].id, compareTarget: variants[0].id });
+  const removed = await adapter.deleteVariant(variants[1].id);
+  expect(removed.activeVariantId).toBe(variants[0].id);
+  expect(removed.compareTarget).toBe('original');
+  expect(removed.photos[0].activeVariantId).toBe(variants[0].id);
+  expect((await new BrowserStudioAdapter(sample).loadState()).variants).toEqual(removed.variants);
+  const restored = await adapter.history('undo');
+  expect(restored.variants).toEqual(before.variants);
+  expect(restored.photos).toEqual(before.photos);
+  expect(restored.compareTarget).toBe(before.compareTarget);
+  expect((await adapter.history('redo')).variants).toEqual(removed.variants);
+  await adapter.select({ activePhotoId: 'food' });
+  const added = await adapter.addVariant({});
+  const empty = await adapter.deleteVariant(added.activeVariantId!);
+  expect(empty.activeVariantId).toBeNull();
+  expect(empty.photos[1].activeVariantId).toBeNull();
+  await expect(adapter.deleteVariant('original')).rejects.toThrow();
+});
 it('reopens persisted assets, variants, LUTs and signatures using IndexedDB', async () => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   const adapter = new BrowserStudioAdapter(sample);

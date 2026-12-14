@@ -1,3 +1,4 @@
+import { withoutVariant } from '@lookroom/studio';
 import type {
   StudioAdapter,
   StudioState,
@@ -209,6 +210,9 @@ export class BrowserStudioAdapter implements StudioAdapter {
         input.name ?? (source ? source.name + ' copy' : recipe.name),
       ),
     ]);
+  }
+  async deleteVariant(id: string) {
+    return this.commit(withoutVariant(this.state, id));
   }
   async updateVariant(id: string, input: UpdateVariant) {
     if (!this.state.variants.some((v) => v.id === id)) throw Error('Unknown variant');
