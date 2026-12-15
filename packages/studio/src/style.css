@@ -496,6 +496,28 @@
   & .lr-strip .lr-tile {
     width: 126px;
   }
+  & .lr-variant-check {
+    position: absolute;
+    top: 9px;
+    right: 9px;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1px solid white;
+    box-shadow: 0 0 0 1px #0003;
+    background: #0003;
+  }
+  & [aria-pressed='true'] .lr-variant-check {
+    color: var(--panel);
+    background: var(--ink);
+    & svg {
+      width: 13px;
+      height: 13px;
+      stroke-width: 2.5;
+    }
+  }
   & input.lr-rename {
     position: fixed;
     z-index: 8;
@@ -544,6 +566,33 @@
   & footer select {
     max-width: 32%;
     color: var(--ink);
+  }
+  & .lr-select-variants {
+    flex: none;
+    border-color: var(--line);
+  }
+  & .lr-selection {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    white-space: nowrap;
+    & span {
+      margin-right: auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    & button {
+      flex: none;
+    }
+    & .lr-delete {
+      font-weight: 500;
+      color: light-dark(#b42332, #ff969b);
+      background: rgb(210 45 55 / 9%);
+      &:hover:not(:disabled) {
+        background: rgb(210 45 55 / 16%);
+      }
+    }
   }
   & footer small {
     margin-left: auto;
@@ -1010,6 +1059,9 @@
   }
   .lr footer {
     justify-content: center;
+  }
+  .lr .lr-selection button {
+    padding-inline: 5px;
   }
   .lr footer select {
     max-width: 44%;

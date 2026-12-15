@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useCallback, type ReactNode } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback, type ReactNode } from 'react';
 import {
   Columns2,
   LayoutGrid,
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useFocusMasks } from './Focus.js';
 import { createDefaultRecipe, type ExportPrefill } from '@lookroom/core';
+import { editableVariant } from '@lookroom/cli/contract';
 import type { StudioAdapter } from './adapter.js';
 import { i18n, variantName, type Locale } from './i18n.js';
 import { useWorkspace } from './workspace.js';
@@ -118,6 +119,42 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
     [state?.variants, photoId],
   );
   const active = variants.find((v) => v.id === state?.activeVariantId);
+  const editableIds = useMemo(() => variants.filter(editableVariant).map((v) => v.id), [variants]);
+  const [selection, setSelection] = useState<{ ids: string[]; anchor?: string }>();
+  useLayoutEffect(() => {
+    setSelection(undefined);
+  }, [photoId]);
+  useLayoutEffect(() => {
+    if (selection && (!editableIds.length || selection.ids.some((id) => !editableIds.includes(id))))
+      setSelection(undefined);
+  }, [editableIds, selection]);
+  function stripClick(event: React.MouseEvent, id?: string) {
+    if (!selection && !event.shiftKey && !event.metaKey && !event.ctrlKey) return choose(id ?? null);
+    if (!id || !editableIds.includes(id)) return;
+    preview(undefined);
+    const ids = selection?.ids ?? [];
+    if (event.shiftKey) {
+      const anchor = selection?.anchor ?? active?.id;
+      const from = anchor ? editableIds.indexOf(anchor) : -1;
+      const to = editableIds.indexOf(id);
+      const range = from < 0 ? [id] : editableIds.slice(Math.min(from, to), Math.max(from, to) + 1);
+      setSelection({
+        ids: event.metaKey || event.ctrlKey ? [...new Set([...ids, ...range])] : range,
+        anchor: from < 0 ? id : anchor,
+      });
+    } else {
+      setSelection({ ids: ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id], anchor: id });
+    }
+  }
+  function deleteSelected() {
+    const ids = selection?.ids;
+    if (!ids?.length) return;
+    setSelection(undefined);
+    run(
+      () => adapter.deleteVariants(ids),
+      () => notify(ids.length === 1 ? t.deleted : t.bulkDeleted.replace('{n}', String(ids.length))),
+    );
+  }
   // Wait for the renderer's first matching pass, rather than pulsing over the previous frame.
   const applied =
     command.applied && (!active || frames.get(active.id)?.key === JSON.stringify(active.recipe));
@@ -259,6 +296,15 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
     function keydown(e: KeyboardEvent) {
       const el = e.target as HTMLElement;
       if (!photo || modal || menu || e.defaultPrevented || el.isContentEditable) return;
+      if (selection && !command.open && !el.matches('input, textarea, select')) {
+        const cancel = e.key === 'Escape';
+        if (cancel || (selection.ids.length && (e.key === 'Delete' || e.key === 'Backspace'))) {
+          e.preventDefault();
+          if (cancel) setSelection(undefined);
+          else if (!e.repeat) deleteSelected();
+          return;
+        }
+      }
       if (picking && e.key === 'Escape' && !command.open) {
         setPicking(false);
         return;
@@ -537,12 +583,18 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
                   data-tooltip={variantName(v, locale)}
                   className="lr-tile"
                   onContextMenu={v ? (e) => openMenu(e, v.id) : undefined}
-                  aria-pressed={active === v}
-                  onMouseEnter={() => preview(v?.id ?? 'original')}
+                  disabled={!!selection && (!v || !editableVariant(v))}
+                  aria-pressed={selection ? !!v && selection.ids.includes(v.id) : active === v}
+                  onMouseEnter={() => !selection && preview(v?.id ?? 'original')}
                   onMouseLeave={() => preview(undefined)}
-                  onClick={() => choose(v?.id ?? null)}
+                  onClick={(e) => stripClick(e, v?.id)}
                 >
                   <Picture image={frames.get(v?.id ?? 'original')?.image} />
+                  {selection && v && editableVariant(v) && (
+                    <i className="lr-variant-check" aria-hidden>
+                      {selection.ids.includes(v.id) && <Check />}
+                    </i>
+                  )}
                   <span>{variantName(v, locale)}</span>
                 </button>
               ))}
@@ -562,35 +614,57 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
               </button>
             </div>
             <footer>
-              <span>{t.compare}</span>
-              <select
-                value={left?.id ?? 'original'}
-                aria-label={t.left}
-                onChange={(e) => select({ compareTarget: e.target.value, compareMode: 'split' })}
-              >
-                <option value="original">{t.original}</option>
-                {variants
-                  .filter((v) => v !== active)
-                  .map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {variantName(v, locale)}
-                    </option>
-                  ))}
-              </select>
-              {t.versus}
-              <select
-                value={active?.id ?? ''}
-                aria-label={t.right}
-                onChange={(e) => choose(e.target.value || null)}
-              >
-                <option value="">{t.original}</option>
-                {variants.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {variantName(v, locale)}
-                  </option>
-                ))}
-              </select>
-              <small>{t.hold}</small>
+              {selection ? (
+                <div className="lr-selection">
+                  <span role="status">
+                    {selection.ids.length
+                      ? t.selectionCount.replace('{n}', String(selection.ids.length))
+                      : t.pickVariants}
+                  </span>
+                  <button onClick={() => setSelection({ ids: editableIds })}>{t.selectAll}</button>
+                  <button className="lr-delete" disabled={!selection.ids.length} onClick={deleteSelected}>
+                    {t.delete}
+                  </button>
+                  <button onClick={() => setSelection(undefined)}>{t.cancel}</button>
+                </div>
+              ) : (
+                <>
+                  <span>{t.compare}</span>
+                  <select
+                    value={left?.id ?? 'original'}
+                    aria-label={t.left}
+                    onChange={(e) => select({ compareTarget: e.target.value, compareMode: 'split' })}
+                  >
+                    <option value="original">{t.original}</option>
+                    {variants
+                      .filter((v) => v !== active)
+                      .map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {variantName(v, locale)}
+                        </option>
+                      ))}
+                  </select>
+                  {t.versus}
+                  <select
+                    value={active?.id ?? ''}
+                    aria-label={t.right}
+                    onChange={(e) => choose(e.target.value || null)}
+                  >
+                    <option value="">{t.original}</option>
+                    {variants.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {variantName(v, locale)}
+                      </option>
+                    ))}
+                  </select>
+                  {editableIds.length >= 2 && (
+                    <button className="lr-select-variants" onClick={() => setSelection({ ids: [] })}>
+                      {t.selectVariants}
+                    </button>
+                  )}
+                  <small>{t.hold}</small>
+                </>
+              )}
             </footer>
           </main>
           <Inspector
@@ -664,7 +738,10 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
           locale={locale}
           close={closeMenu}
           pending={target.id === 'draft'}
-          rename={() => setMenu({ ...menu, renaming: true })}
+          rename={() => {
+            setSelection(undefined);
+            setMenu({ ...menu, renaming: true });
+          }}
           duplicate={() => {
             closeMenu();
             run(() => adapter.addVariant({ duplicateOf: target.id }));

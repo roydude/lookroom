@@ -17,7 +17,7 @@ import type {
 import { recipeForPhoto } from '@lookroom/cli/contract';
 import { extractDepth, packInstalled } from './subjectMask.js';
 import type { Recipe, CommandRequest, ShortcutUpdate, ShortcutDictionary } from '@lookroom/core';
-export { withoutVariant, planCommand, commandResponse } from '@lookroom/cli/contract';
+export { withoutVariant, withoutVariants, planCommand, commandResponse } from '@lookroom/cli/contract';
 export type Format = 'xmp' | 'cube';
 type StateResult = Promise<StudioState>;
 export interface StudioAdapter {
@@ -40,6 +40,7 @@ export interface StudioAdapter {
   select(selection: Partial<Selection>): StateResult;
   addVariant(input: AddVariant): StateResult;
   deleteVariant(id: string): StateResult;
+  deleteVariants(ids: string[]): StateResult;
   updateVariant(id: string, input: UpdateVariant): StateResult;
   syncTone(syncExposure: boolean): StateResult;
   history(action: 'undo' | 'redo', uiCommandId?: string): StateResult;
@@ -102,6 +103,7 @@ export function createLocalStudioAdapter(base = ''): StudioAdapter {
     loadLut: async (name) => (await request('luts/' + encodeURIComponent(name))).text(),
     select: (selection) => json('state/selection', selection, 'PUT'),
     addVariant: (input) => json('variants', input),
+    deleteVariants: (ids) => json('variants/delete', { ids }),
     deleteVariant: (id) => json('variants/' + encodeURIComponent(id), undefined, 'DELETE'),
     updateVariant(id, input) {
       const put = () => json('variants/' + encodeURIComponent(id), input, 'PUT');

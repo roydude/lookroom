@@ -141,6 +141,57 @@ it('persists look deletion and restores order and bindings on undo', async () =>
   expect(empty.photos[1].activeVariantId).toBeNull();
   await expect(adapter.deleteVariant('original')).rejects.toThrow();
 });
+it('commits one reversible IndexedDB snapshot per bulk deletion or instant delete command', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const adapter = new BrowserStudioAdapter(sample);
+  await adapter.loadState();
+  await adapter.addVariant({ photoId: 'food' });
+  await adapter.addVariant({ photoId: 'cafe' });
+  const before = await adapter.addVariant({ name: 'Third' });
+  const [first, other, second, active] = before.variants;
+  await expect(adapter.deleteVariants([active.id, 'original'])).rejects.toThrow();
+  expect(await adapter.loadState()).toEqual(before);
+  const deleted = await adapter.deleteVariants([first.id, active.id, first.id]);
+  expect(deleted.variants).toEqual([other, second]);
+  expect(deleted.historyCount).toBe(before.historyCount + 1);
+  expect((await adapter.loadHistory())[0]).toMatchObject({
+    action: 'delete',
+    label: '보정안 2개 삭제',
+    labelEn: 'Deleted 2 variants',
+  });
+  expect((await new BrowserStudioAdapter(sample).loadState()).variants).toEqual(deleted.variants);
+  expect((await adapter.history('undo')).variants).toEqual(before.variants);
+  expect((await adapter.history('redo')).variants).toEqual(deleted.variants);
+  await adapter.history('undo');
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  adapter.commandSettings = { model: 'gpt-4o-mini', key: 'test' };
+  for (const [prompt, remaining, summary] of [
+    ['keep only this variant', [other, active], '남길 보정안 외에 삭제할 항목이 없어요'],
+    ['delete all variants', [other], '삭제할 보정안이 없어요'],
+  ] as const) {
+    const start = await adapter.loadState();
+    const result = await adapter.runCommand({ prompt, locale: 'en' });
+    expect(result).toMatchObject({
+      engine: 'local',
+      canUndo: true,
+      summary: 'Deleted ' + (4 - remaining.length) + ' variants',
+    });
+    expect(result.state.variants).toEqual(remaining);
+    expect(result.state.historyCount).toBe(start.historyCount + 1);
+    expect((await adapter.loadHistory())[0]).toMatchObject({ actor: 'instant', action: 'delete' });
+    const noop = await adapter.runCommand({ prompt, locale: 'ko' });
+    expect(noop.summary).toBe(summary);
+    expect(noop.canUndo).toBe(false);
+    expect(noop.state).toEqual(result.state);
+    const restored = await adapter.history('undo');
+    expect(restored.variants).toEqual(before.variants);
+    expect(restored.photos).toEqual(before.photos);
+    expect((await new BrowserStudioAdapter(sample).loadState()).variants).toEqual(before.variants);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it('reopens persisted assets, variants, LUTs and signatures using IndexedDB', async () => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   const adapter = new BrowserStudioAdapter(sample);

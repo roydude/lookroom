@@ -104,23 +104,59 @@ export interface StudioState extends Selection {
   historyCount: number;
   revision: number;
 }
-export function withoutVariant(state: StudioState, id: string): StudioState {
-  const removed = state.variants.find((v) => v.id === id);
-  if (!removed) throw Error('Variant not found');
-  const siblings = state.variants.filter((v) => v.photoId === removed.photoId);
-  const index = siblings.indexOf(removed);
-  const fallback = siblings[index - 1]?.id ?? siblings[index + 1]?.id ?? null;
-  const activeVariantId = state.activeVariantId === id ? fallback : state.activeVariantId;
+// Original is represented by null in the workspace and "original" in the strip.
+// Draft IDs only exist while a slider edit is waiting to be saved.
+export function editableVariant(v: Variant) {
+  return v.id !== 'original' && v.id !== 'draft';
+}
+export function withoutVariants(state: StudioState, ids: readonly string[]): StudioState {
+  const removed = new Set(ids);
+  const variants = state.variants.filter((v) => !removed.has(v.id) || !editableVariant(v));
+  if (!removed.size || variants.length + removed.size !== state.variants.length)
+    throw Error('Variant not found or protected');
+
+  const fallback = (id: string | null) => {
+    if (!id || !removed.has(id)) return id;
+    const current = state.variants.find((v) => v.id === id)!;
+    const siblings = state.variants.filter((v) => v.photoId === current.photoId);
+    const index = siblings.indexOf(current);
+    for (let distance = 1; distance < siblings.length; distance++) {
+      for (const v of [siblings[index - distance], siblings[index + distance]])
+        if (v && !removed.has(v.id)) return v.id;
+    }
+    return null;
+  };
+  const activeVariantId = fallback(state.activeVariantId);
   return {
     ...state,
-    variants: state.variants.filter((v) => v.id !== id),
-    photos: state.photos.map((p) => (p.activeVariantId === id ? { ...p, activeVariantId: fallback } : p)),
+    variants,
+    photos: state.photos.map((p) =>
+      p.activeVariantId && removed.has(p.activeVariantId)
+        ? { ...p, activeVariantId: fallback(p.activeVariantId) }
+        : p,
+    ),
     activeVariantId,
     compareTarget:
-      state.compareTarget === id || state.compareTarget === activeVariantId
+      removed.has(state.compareTarget) || state.compareTarget === activeVariantId
         ? 'original'
         : state.compareTarget,
   };
+}
+export function withoutVariant(state: StudioState, id: string): StudioState {
+  return withoutVariants(state, [id]);
+}
+export function planVariantDeletion(before: StudioState, ids: readonly string[]) {
+  const state = withoutVariants(before, ids);
+  const removed = new Set(ids);
+  const edits: Edit[] = [];
+  const original = createDefaultRecipe();
+  // Undo reverses the edits. Insert from the lowest original index first.
+  for (let index = before.variants.length - 1; index >= 0; index--) {
+    const v = before.variants[index];
+    if (removed.has(v.id))
+      edits.push({ index, before: v, after: null, changes: diffRecipes(v.recipe, original) });
+  }
+  return { state, edits };
 }
 export interface Edit {
   index?: number;
@@ -133,7 +169,7 @@ export interface HistoryItem {
   /** ISO 8601, in UTC. */
   timestamp: string;
   actor: string;
-  action: 'edit' | 'undo' | 'redo' | 'begin';
+  action: 'edit' | 'delete' | 'undo' | 'redo' | 'begin';
   label: string;
   labelEn?: string;
   chips?: string[];
@@ -150,7 +186,7 @@ export interface RecordEntry {
   usageId?: string;
   actor: string;
   timestamp: string;
-  action: 'edit' | 'begin' | 'undo' | 'redo';
+  action: HistoryItem['action'];
   edits: Edit[];
   beforeSelection: Selection;
   afterSelection: Selection;
@@ -194,8 +230,8 @@ export function commandHistory(
     );
   return {
     actor: engine === 'local' ? 'instant' : 'agent',
-    summary: result.summary,
-    summaryEn: commandLabelEn(result),
+    summary: result.deleteVariants ? undefined : result.summary,
+    summaryEn: result.deleteVariants ? undefined : commandLabelEn(result),
     uiCommandId: transient ? id : undefined,
   };
 }
@@ -205,10 +241,14 @@ type HistoryEvent = HistoryMetadata & {
   action: RecordEntry['action'];
   edits: Pick<Edit, 'before' | 'after'>[];
 };
+export function isBulkDeletion(edits: HistoryEvent['edits']) {
+  return edits.length > 1 && edits.every((e) => !e.after && e.before);
+}
 function historyLabels({ action, edits }: HistoryEvent) {
   if (action === 'begin') return ['기록 시작', 'History checkpoint'];
   if (action === 'undo') return ['실행 취소', 'Undo'];
   if (action === 'redo') return ['다시 실행', 'Redo'];
+  if (isBulkDeletion(edits)) return [`보정안 ${edits.length}개 삭제`, `Deleted ${edits.length} variants`];
   if (edits.length > 1) {
     const photos = new Set(edits.map((e) => (e.after ?? e.before)?.photoId));
     if (photos.size > 1) return [`사진 ${photos.size}장 보정`, `Edited ${photos.size} photos`];
@@ -247,14 +287,14 @@ export function formatHistoryItem(
     id,
     timestamp,
     actor,
-    action,
+    action: action === 'edit' && isBulkDeletion(edits) ? 'delete' : action,
     undone,
     label: summary ?? ko,
     labelEn: summaryEn ?? translated ?? en,
     chips,
     chipsEn,
     photoName: photo?.name,
-    variantName: variant?.name,
+    variantName: isBulkDeletion(edits) ? undefined : variant?.name,
   };
 }
 type WithoutUrl<T> = T extends unknown ? Omit<T, 'url'> : never;
@@ -316,6 +356,7 @@ export interface StudioApi {
   'PUT /api/state/selection': Endpoint<Partial<Selection>>;
   'PUT /api/variants/:id': Endpoint<UpdateVariant>;
   'DELETE /api/variants/:id': Endpoint<never>;
+  'POST /api/variants/delete': Endpoint<{ ids: string[] }>;
   'POST /api/variants': Endpoint<AddVariant>;
   'POST /api/sync-tone': Endpoint<{ syncExposure?: boolean }>;
   'POST /api/export': Endpoint<ExportRequest, { manifest: ManifestItem[] }>;
@@ -361,7 +402,37 @@ export function planCommand(
 ) {
   const edits: Edit[] = [];
   const history = result.uiActions?.find((a) => a.type === 'undo' || a.type === 'redo')?.type;
-  if (history) return { state: before, edits, history, changed: false };
+  if (history) return { state: before, edits, history, changed: false, result };
+  if (result.deleteVariants) {
+    const others = result.deleteVariants === 'others';
+    const ids = before.variants
+      .filter(
+        (v) =>
+          v.photoId === before.activePhotoId &&
+          editableVariant(v) &&
+          (!others || v.id !== before.activeVariantId),
+      )
+      .map((v) => v.id);
+    const n = ids.length;
+    return {
+      ...(n ? planVariantDeletion(before, ids) : { state: before, edits }),
+      history,
+      changed: n > 0,
+      result: {
+        ...result,
+        summary: n
+          ? `보정안 ${n}개를 삭제했어요`
+          : others
+            ? '남길 보정안 외에 삭제할 항목이 없어요'
+            : '삭제할 보정안이 없어요',
+        summaryEn: n
+          ? `Deleted ${n} variant${n === 1 ? '' : 's'}`
+          : others
+            ? 'No other variants to delete'
+            : 'No variants to delete',
+      },
+    };
+  }
   const state = { ...before, photos: before.photos.map((p) => ({ ...p })), variants: [...before.variants] };
   const ref = state.photos.find((p) => p.id === state.activePhotoId);
   const current = state.variants.find((v) => v.photoId === ref?.id && v.id === state.activeVariantId);
@@ -417,7 +488,7 @@ export function planCommand(
     if (action.type === 'compareMode') state.compareMode = action.value;
   if (result.uiActions?.some((a) => a.type === 'safeGuide' && a.value !== 'off')) state.compareMode = 'split';
   const changed = !!edits.length || state.compareMode !== before.compareMode;
-  return { state: changed ? state : before, edits, history, changed };
+  return { state: changed ? state : before, edits, history, changed, result };
 }
 
 export function commandResponse(
@@ -431,7 +502,7 @@ export function commandResponse(
   uiCommandId?: string,
 ): CommandResponse {
   const next =
-    result.focusTarget || (engine === 'local' && !result.shortcutId)
+    result.deleteVariants || result.focusTarget || (engine === 'local' && !result.shortcutId)
       ? dictionary
       : recordCommandUsage(dictionary, request.prompt, result, id);
   const active = state.variants.find((v) => v.id === state.activeVariantId);

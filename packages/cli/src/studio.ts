@@ -39,6 +39,7 @@ import {
   appliedHistory,
   changeShortcuts,
   deleteVariant,
+  deleteVariants,
   current,
   edit,
   folder,
@@ -180,7 +181,7 @@ export async function createStudioServer(options: StudioOptions = {}) {
         randomUUID,
         (r, ref, target) => synced(r, ref, target).recipe,
       );
-      return { engine, result, plan };
+      return { engine, result: plan.result, plan };
     }
     async function resolveCommand() {
       const local = localCommand(request, catalog, dictionary, recipe);
@@ -360,6 +361,10 @@ export async function createStudioServer(options: StudioOptions = {}) {
     if (route === 'history/undo' || route === 'history/redo') {
       const { uiCommandId } = z.object({ uiCommandId: z.string().min(1).optional() }).parse(data);
       return rewind(root, route === 'history/undo' ? 'undo' : 'redo', 'user', undefined, uiCommandId);
+    }
+    if (route === 'variants/delete') {
+      const { ids } = z.strictObject({ ids: z.array(z.string().min(1)).min(1) }).parse(data);
+      return mutate(root, (s) => deleteVariants(s, ids), 'user');
     }
     if (route === 'variants') {
       const o = addSchema.parse(data);

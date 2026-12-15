@@ -76,16 +76,23 @@ const focusTarget = z.strictObject({
   bokeh: percent.optional(),
   invert: z.boolean().optional(),
 });
+// Destructive commands are standalone and never saved as learned shortcuts.
+const deletion = z.enum(['all', 'others']);
 export const agentCommandResultSchema = z
   .strictObject({
     ...effects,
+    deleteVariants: deletion.optional(),
     focusTarget: focusTarget.optional(),
     summary: z.string().trim().min(1).max(500),
     summaryEn: z.string().trim().min(1).max(500).optional(),
     shortcutId: z.string().optional(),
   })
   // A target is a photo-specific edit, never an automatic shortcut.
-  .refine((v) => validEffects(v.focusTarget ? { ...v, recipePatch: v.recipePatch ?? {} } : v));
+  .refine((v) =>
+    v.deleteVariants
+      ? !v.focusTarget && !v.shortcutId && !Object.keys(commandEffects(v)).length
+      : validEffects(v.focusTarget ? { ...v, recipePatch: v.recipePatch ?? {} } : v),
+  );
 export type AgentCommandResult = z.infer<typeof agentCommandResultSchema>;
 
 export function normalizeCommand(input: string) {
@@ -270,7 +277,8 @@ type Options = {
 export type LocalCommand =
   | ({
       matched: true;
-      kind: 'ui' | 'export' | 'tweak' | 'preset' | 'shortcut';
+      kind: 'ui' | 'export' | 'tweak' | 'preset' | 'shortcut' | 'delete';
+      deleteVariants?: z.infer<typeof deletion>;
       label: string;
       presetId?: string;
       shortcutId?: string;
@@ -291,6 +299,27 @@ register({ type: 'locale', value: 'ko' }, '한국어', '한글', 'korean');
 register({ type: 'undo' }, '실행 취소', '되돌리기', 'undo');
 register({ type: 'redo' }, '다시 실행', 'redo');
 register({ type: 'filmstrip', value: 'toggle' }, '사진 목록', 'filmstrip');
+
+// Match the entire phrase before the generic negative gate ("only", "제외", "보정안").
+const deletionPhrases = new Map<string, z.infer<typeof deletion>>([
+  ['보정안 모두 삭제', 'all'],
+  ['원본 제외 모두 삭제', 'all'],
+  ['원본 빼고 모두 삭제', 'all'],
+  ['보정안 전부 삭제', 'all'],
+  ['보정안 전체 삭제', 'all'],
+  ['모두 삭제', 'all'],
+  ['delete all variants', 'all'],
+  ['clear variants', 'all'],
+  ['remove all variants', 'all'],
+  ['delete all except original', 'all'],
+  ['이 보정안만 남기고 삭제', 'others'],
+  ['나머지 보정안 삭제', 'others'],
+  ['현재 보정안만 남기고 삭제', 'others'],
+  ['다른 보정안 삭제', 'others'],
+  ['keep only this variant', 'others'],
+  ['delete other variants', 'others'],
+  ['remove other variants', 'others'],
+]);
 
 const aliases = new Map(
   Object.entries({
@@ -394,6 +423,9 @@ export function parseLocalCommand(
   { locale, catalog = [], shortcuts = [], recipe }: Options,
 ): LocalCommand {
   const text = normalizeCommand(input);
+  const deleteVariants = deletionPhrases.get(text);
+  if (deleteVariants && !/[\r\n]/.test(input.trim()))
+    return { matched: true, kind: 'delete', label: input.trim(), deleteVariants };
   if (negative.test(text)) return { matched: false, reason: 'bailout-negative' };
   if (multiple.test(text) || /[\r\n]/.test(input.trim()))
     return { matched: false, reason: 'bailout-complex' };
@@ -445,6 +477,7 @@ export function localCommand(
   if (!match.matched) return;
   return {
     ...commandEffects(match),
+    ...(match.deleteVariants && { deleteVariants: match.deleteVariants }),
     summary: match.label,
     ...(match.presetId ? { applyPreset: match.presetId } : {}),
     ...(match.shortcutId ? { shortcutId: match.shortcutId } : {}),

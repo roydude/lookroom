@@ -853,3 +853,131 @@ it.skipIf(!chrome || process.platform !== 'darwin')(
   },
   45000,
 );
+
+it.skipIf(!chrome)(
+  'selects only editable strip tiles and undoes bulk actions and instant commands in one step',
+  async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'lookroom-selection-'));
+    try {
+      for (const name of ['a.jpg', 'b.jpg'])
+        await copyFile(
+          new URL('../../../docs/assets/before-after-ui-reference.jpg', import.meta.url),
+          join(cwd, name),
+        );
+      expect(await runCli(['init', '--cwd', cwd], { stdout: () => {}, stderr: console.error })).toBe(0);
+      const server = await createStudioServer({ cwd, port: 0, agentPath: '' });
+      try {
+        const adapter = createLocalStudioAdapter(server.url);
+        await adapter.addVariant({ name: 'A' });
+        const browser = await chromium.launch({ executablePath: chrome });
+        try {
+          const page = await browser.newPage();
+          page.setDefaultTimeout(6000);
+          const errors: Error[] = [];
+          page.on('pageerror', (e) => errors.push(e));
+          await page.goto(server.url);
+          const footer = page.locator('footer');
+          const button = (name: string) => footer.getByRole('button', { name, exact: true });
+          const tiles = page.locator('.lr-strip .lr-tile');
+          const selected = page.locator('.lr-strip .lr-tile[aria-pressed=true]');
+          const count = (n: number) => footer.getByText(n + '개 선택됨').waitFor();
+          await tiles.nth(1).waitFor();
+          expect(await button('선택').count()).toBe(0);
+          await adapter.addVariant({ name: 'B' });
+          await button('선택').waitFor();
+          const before = await adapter.addVariant({ name: 'C' });
+          await tiles.nth(3).waitFor();
+          const top = (await tiles.first().boundingBox())!.y;
+          await button('선택').click();
+          expect(await button('삭제').isDisabled()).toBe(true);
+          expect(await tiles.first().isDisabled()).toBe(true);
+          expect(await tiles.first().locator('.lr-variant-check').count()).toBe(0);
+          expect(await tiles.locator('.lr-variant-check').count()).toBe(3);
+          expect((await tiles.first().boundingBox())!.y).toBeCloseTo(top, 0);
+          await tiles.nth(1).locator('.lr-variant-check').click();
+          await tiles.nth(3).click();
+          await count(2);
+          expect(await selected.allTextContents()).toEqual(['A', 'C']);
+          await button('삭제').click();
+          await tiles.nth(2).waitFor({ state: 'detached' });
+          expect(await tiles.allTextContents()).toEqual(['원본', 'B']);
+          expect((await adapter.loadState()).historyCount).toBe(before.historyCount + 1);
+          await page.keyboard.press('Meta+z');
+          await tiles.nth(3).waitFor();
+          expect((await adapter.loadState()).variants).toEqual(before.variants);
+          await page.keyboard.press('Meta+Shift+z');
+          await tiles.nth(2).waitFor({ state: 'detached' });
+          await page.keyboard.press('Meta+z');
+          await tiles.nth(3).waitFor();
+          await tiles.nth(1).click({ modifiers: ['Meta'] });
+          await count(1);
+          await tiles.nth(3).click({ modifiers: ['Shift'] });
+          await count(3);
+          expect(await selected.allTextContents()).toEqual(['A', 'B', 'C']);
+          await tiles.nth(2).click({ modifiers: ['ControlOrMeta'] });
+          await count(2);
+          await page.keyboard.press('Escape');
+          await button('선택').waitFor();
+          await tiles.nth(2).click({ modifiers: ['Shift'] });
+          await count(2);
+          expect(await selected.allTextContents()).toEqual(['B', 'C']);
+          await tiles.nth(2).click({ button: 'right' });
+          await page.getByRole('menu').waitFor();
+          expect(await page.getByRole('menuitem').allTextContents()).toEqual(['이름 바꾸기', '복제', '삭제']);
+          await page.getByRole('menuitem', { name: '이름 바꾸기' }).click();
+          await page.locator('.lr-rename').waitFor();
+          await button('선택').waitFor();
+          await page.keyboard.press('Escape');
+          for (const key of ['Backspace', 'Delete']) {
+            await button('선택').click();
+            await button('전체 선택').click();
+            await count(3);
+            await page.keyboard.press(key);
+            await tiles.nth(1).waitFor({ state: 'detached' });
+            await page.keyboard.press('Meta+z');
+            await tiles.nth(3).waitFor();
+          }
+          await page.keyboard.press('Meta+k');
+          const input = page.locator('.lr-prompt input');
+          await input.fill('보정안 모두 삭제');
+          await page.locator('.lr-route[data-instant=true]').waitFor();
+          await input.press('Enter');
+          await tiles.nth(1).waitFor({ state: 'detached' });
+          await page.locator('.lr-command-toast').getByText('되돌리기').click();
+          await tiles.nth(3).waitFor();
+          expect((await adapter.loadState()).variants).toEqual(before.variants);
+          await button('선택').click();
+          await tiles.nth(1).click();
+          await page.keyboard.press('Meta+k');
+          await input.fill('이 보정안만 남기고 삭제!');
+          await input.press('Backspace');
+          await page.locator('.lr-route[data-instant=true]').waitFor();
+          await count(1);
+          await input.press('Enter');
+          await tiles.nth(2).waitFor({ state: 'detached' });
+          expect(await tiles.allTextContents()).toEqual(['원본', 'C']);
+          await page.keyboard.press('Meta+z');
+          await tiles.nth(3).waitFor();
+          expect((await adapter.loadState()).variants).toEqual(before.variants);
+          await button('선택').click();
+          await button('전체 선택').click();
+          await adapter.deleteVariant(before.variants[0].id);
+          await button('선택').waitFor();
+          await button('선택').click();
+          await tiles.nth(1).click();
+          await page.locator('.lr-film .lr-tile').nth(1).click();
+          await tiles.nth(1).waitFor({ state: 'detached' });
+          expect(await button('삭제').count()).toBe(0);
+          expect(errors).toEqual([]);
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await server.close();
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+  30000,
+);

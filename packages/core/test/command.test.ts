@@ -39,6 +39,74 @@ describe('instant single-intent commands', () => {
         expect(parse(phrase, 'en'), phrase).toMatchObject({ matched: true, kind: 'ui', uiActions: [action] });
       }
   });
+  it('matches only standalone bulk deletion phrases and preserves their scope', () => {
+    const phrases = {
+      all: [
+        '보정안 모두 삭제',
+        '원본 제외 모두 삭제',
+        '원본 빼고 모두 삭제',
+        '보정안 전부 삭제',
+        '보정안 전체 삭제',
+        '모두 삭제',
+        'delete all variants',
+        'clear variants',
+        'remove all variants',
+        'delete all except original',
+      ],
+      others: [
+        '이 보정안만 남기고 삭제',
+        '나머지 보정안 삭제',
+        '현재 보정안만 남기고 삭제',
+        '다른 보정안 삭제',
+        'keep only this variant',
+        'delete other variants',
+        'remove other variants',
+      ],
+    };
+    for (const [scope, commands] of Object.entries(phrases)) {
+      for (const prompt of commands) {
+        expect(parse(prompt), prompt).toMatchObject({ matched: true, deleteVariants: scope });
+        expect(localCommand({ prompt, locale: 'en' }, catalog, empty)).toMatchObject({
+          deleteVariants: scope,
+        });
+      }
+    }
+    const deletion = { summary: 'Deleted', deleteVariants: 'all' };
+    for (const prompt of [
+      '보정안 모두 삭제하지 마',
+      '보정안 모두 삭제하지마',
+      "don't delete all variants",
+      'keep only this variant and export',
+      '사진 모두 삭제',
+      'delete all variants except my favorite',
+      '보정안 전체 삭제해도 될까?',
+      '원본 빼고 다른 거 다 지워주지 마',
+      '노출 +1',
+    ]) {
+      expect(parse(prompt), prompt).not.toHaveProperty('deleteVariants');
+      expect(smartCommand({ prompt, locale: 'ko' }, catalog)).not.toHaveProperty('deleteVariants');
+      expect(() => parseAgentCommand(deletion, prompt)).toThrow();
+    }
+    expect(parse('보정안 모두 삭제하지 마')).toMatchObject({ matched: false, reason: 'bailout-negative' });
+    expect(parseAgentCommand(deletion, '원본 빼고 다른 거 다 지워줘')).toEqual(deletion);
+    expect(() => parseAgentCommand(deletion, 'keep only this variant')).toThrow();
+    const others = { ...deletion, deleteVariants: 'others' };
+    expect(parseAgentCommand(others, '나머지 보정안 삭제해줘')).toEqual(others);
+    for (const prompt of ['현재 보정안 삭제', 'delete this variant', 'remove other variants except B'])
+      expect(() => parseAgentCommand(others, prompt)).toThrow();
+    for (const other of [
+      { recipePatch: { amount: 1 } },
+      { applyPreset: 'a' },
+      { createVariants: [createDefaultRecipe()] },
+      { syncTone: false },
+      { uiActions: [{ type: 'undo' }] },
+      { exportPrefill: {} },
+      { focusTarget: { mode: 'subject' } },
+      { deleteVariants: 'some' },
+    ])
+      expect(agentCommandResultSchema.safeParse({ ...deletion, ...other }).success).toBe(false);
+  });
+
   it('produces a dialog prefill with no file operation', () => {
     for (const [input, target, width] of [
       ['네이버 블로그 내보내기', 'naver-blog', 1200],

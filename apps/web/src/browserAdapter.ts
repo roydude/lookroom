@@ -8,6 +8,7 @@ import {
   commandResponse,
   planCommand,
   withoutVariant,
+  withoutVariants,
 } from '@lookroom/studio';
 import type {
   StudioAdapter,
@@ -313,6 +314,7 @@ export class BrowserStudioAdapter implements StudioAdapter {
     }
     if (this.state.revision !== before.revision) throw Error('Stale command revision');
     plan ??= planFor(result);
+    result = plan.result;
     const id = uid();
     const meta = commandHistory(engine, result, plan.changed, id);
     const state = plan.history ? await this.history(plan.history, undefined, meta.actor) : plan.state;
@@ -429,6 +431,9 @@ export class BrowserStudioAdapter implements StudioAdapter {
         input.name ?? (source ? source.name + ' copy' : recipe.name),
       ),
     ]);
+  }
+  async deleteVariants(ids: string[]) {
+    return this.commit(withoutVariants(this.state, ids));
   }
   async deleteVariant(id: string) {
     return this.commit(withoutVariant(this.state, id));

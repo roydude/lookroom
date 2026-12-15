@@ -3,7 +3,7 @@ import { readFile, writeFile, rename, mkdir, readdir, appendFile, truncate, stat
 import { join, resolve, basename, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import lockfile from 'proper-lockfile';
-import { formatHistoryItem, recipeForPhoto, withoutVariant } from './contract.js';
+import { formatHistoryItem, recipeForPhoto, planVariantDeletion, isBulkDeletion } from './contract.js';
 import {
   createDefaultRecipe,
   diffRecipes,
@@ -97,11 +97,13 @@ export function edit(before: Variant | null, after: Variant | null): Edit {
     changes: diffRecipes(before?.recipe ?? createDefaultRecipe(), after?.recipe ?? createDefaultRecipe()),
   };
 }
+export function deleteVariants(s: StudioState, ids: readonly string[]) {
+  const { state, edits } = planVariantDeletion(s, ids);
+  Object.assign(s, state);
+  return edits;
+}
 export function deleteVariant(s: StudioState, id: string) {
-  const v = variant(s, id);
-  const index = s.variants.indexOf(v);
-  Object.assign(s, withoutVariant(s, id));
-  return [{ ...edit(v, null), index }];
+  return deleteVariants(s, [id]);
 }
 export function applyEdits(s: StudioState, edits: Edit[]) {
   for (const { before, after, index } of edits) {
@@ -198,7 +200,7 @@ export async function mutate(
         summary: command?.summary,
         summaryEn: command?.summaryEn,
         uiCommandId: command?.uiCommandId,
-        action,
+        action: action === 'edit' && isBulkDeletion(edits) ? 'delete' : action,
         timestamp: new Date().toISOString(),
         beforeSelection,
         afterSelection: selection(s),
@@ -263,7 +265,7 @@ function replay(entries: RecordEntry[]) {
       }
       continue;
     }
-    if (entry.action === 'edit') {
+    if (entry.action === 'edit' || entry.action === 'delete') {
       undo.push(entry);
       redo.length = 0;
     } else if (entry.action === 'undo' && undo.length) {

@@ -302,6 +302,107 @@ async function commands(agentPath = '', agentTimeoutMs = 3000) {
   };
 }
 
+it('deletes a set atomically over HTTP, broadcasts, and restores positions and photo bindings', async () => {
+  const { api, url, close } = await commands();
+  try {
+    const { photos } = await api('state');
+    for (const photoId of [photos[0].id, photos[1].id, photos[0].id, photos[0].id, photos[0].id])
+      await api('variants', { photoId });
+    const {
+      variants: [a, b, c, d, e],
+    } = await api('state');
+    const before = await api('state/selection', { activeVariantId: d.id, compareTarget: e.id }, 'PUT');
+    for (const ids of [[], [a.id, 'original'], [a.id, 'unknown'], [null], ['']]) {
+      const response = await fetch(url + '/api/variants/delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+      });
+      expect(response.status).toBe(400);
+    }
+    expect(await api('state')).toEqual(before);
+    const socket = new WebSocket(url.replace('http', 'ws') + '/ws');
+    try {
+      await once(socket, 'open');
+      const broadcast = once(socket, 'message');
+      const deleted = await api('variants/delete', { ids: [d.id, b.id, c.id, d.id] });
+      expect(JSON.parse(String((await broadcast)[0]))).toMatchObject({
+        type: 'workspace_updated',
+        revision: deleted.revision,
+        addedVariants: [],
+      });
+      expect(deleted.variants).toEqual([a, e]);
+      expect(deleted.historyCount).toBe(before.historyCount + 1);
+      expect(deleted.activeVariantId).toBe(e.id);
+      expect(deleted.compareTarget).toBe('original');
+      expect(deleted.photos[0].activeVariantId).toBe(e.id);
+      expect(deleted.photos[1].activeVariantId).toBeNull();
+      expect((await api('history')).items[0]).toMatchObject({
+        actor: 'user',
+        action: 'delete',
+        label: '보정안 3개 삭제',
+        labelEn: 'Deleted 3 variants',
+      });
+      const restored = await api('history/undo', {});
+      expect(restored.variants).toEqual(before.variants);
+      expect(restored.photos).toEqual(before.photos);
+      expect(restored.compareTarget).toBe(e.id);
+      expect(restored.activeVariantId).toBe(d.id);
+      const redone = await api('history/redo', {});
+      expect(redone.variants).toEqual(deleted.variants);
+      expect(redone.photos).toEqual(deleted.photos);
+      await api('variants/delete', { ids: [a.id, a.id] });
+      expect((await api('history')).items[0]).toMatchObject({
+        label: '보정안 삭제',
+        labelEn: 'Deleted look',
+      });
+    } finally {
+      socket.close();
+    }
+  } finally {
+    await close();
+  }
+});
+
+it('limits instant bulk deletion to this photo and leaves empty requests out of undo', async () => {
+  const { api, run, close } = await commands();
+  try {
+    const { photos } = await api('state');
+    await api('variants', { photoId: photos[1].id });
+    for (const name of ['a', 'b', 'c']) await api('variants', { photoId: photos[0].id, name });
+    const before: StudioState = await api('state');
+    const [other, , , active] = before.variants;
+    expect((await run('보정안 모두 삭제하지 마')).state).toEqual(before);
+    for (const [prompt, remaining, summary] of [
+      ['이 보정안만 남기고 삭제', [other, active], 'No other variants to delete'],
+      ['보정안 모두 삭제', [other], 'No variants to delete'],
+    ] as const) {
+      const current = await api('state');
+      const deleted = await run(prompt);
+      expect(deleted).toMatchObject({
+        engine: 'local',
+        canUndo: true,
+        state: { historyCount: current.historyCount + 1 },
+      });
+      expect(deleted.state.variants).toEqual(remaining);
+      expect(deleted.state.activeVariantId).toBe(remaining.length === 1 ? null : active.id);
+      expect((await api('history')).items[0]).toMatchObject({
+        actor: 'instant',
+        action: 'delete',
+        label: '보정안 ' + (4 - remaining.length) + '개 삭제',
+      });
+      const noop = await run(prompt, { locale: 'en' });
+      expect(noop.summary).toBe(summary);
+      expect(noop.canUndo).toBe(false);
+      expect(noop.state).toEqual(deleted.state);
+      const restored = await api('history/undo', {});
+      expect(restored.variants).toEqual(before.variants);
+      expect(restored.photos).toEqual(before.photos);
+    }
+  } finally {
+    await close();
+  }
+});
+
 it('runs offline, pre-fills export without writing files and undoes a batch as one agent edit', async () => {
   const { api, run, close } = await commands();
   try {
