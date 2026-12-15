@@ -12,16 +12,18 @@
   },
   "dependencies": {
     "@lookroom/core": "workspace:*",
-    "@lookroom/registry": "workspace:*",
     "@lookroom/engine": "workspace:*",
     "@lookroom/mcp": "workspace:*",
-    "zod": "^4.1.0",
+    "@lookroom/registry": "workspace:*",
+    "cross-spawn": "7.1.2",
+    "proper-lockfile": "^4.1.2",
     "sharp": "^0.34.5",
     "ws": "^8.18.0",
-    "proper-lockfile": "^4.1.2"
+    "zod": "^4.1.0"
   },
   "devDependencies": {
-    "@types/ws": "^8.5.0",
-    "@types/proper-lockfile": "^4.1.4"
+    "@types/cross-spawn": "^6.0.6",
+    "@types/proper-lockfile": "^4.1.4",
+    "@types/ws": "^8.5.0"
   }
 }

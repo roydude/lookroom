@@ -1,9 +1,12 @@
-import { spawn } from 'node:child_process';
+import crossSpawn from 'cross-spawn';
+import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, lstat, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { access, copyFile, lstat, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
+import { agentProviders, agentCommandResultSchema, type AgentCommandResult } from '@lookroom/core';
+import type { Provider, AgentSettings, AgentStatus } from './contract.js';
 import { normalizedPhoto } from './vision.js';
 import { atomic, folder } from './workspace.js';
 
@@ -23,38 +26,84 @@ export async function agentPreview(root: string, path: string) {
   return preview;
 }
 
-const names = ['codex', 'claude'] as const;
-type Provider = (typeof names)[number];
+const providerList = z
+  .array(z.enum(agentProviders))
+  .refine((list) => new Set(list).size === list.length, 'Duplicate provider');
+const settingsSchema = z.strictObject({
+  order: providerList.transform((order) => [...order, ...agentProviders.filter((p) => !order.includes(p))]),
+  disabled: providerList.default([]),
+});
+const settingsFile = (root: string) => join(folder(root), 'agent-settings.json');
+
+export async function readAgentSettings(root: string) {
+  try {
+    return settingsSchema.parse(JSON.parse(await readFile(settingsFile(root), 'utf8')));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return settingsSchema.parse({ order: [] });
+  }
+}
+export async function saveAgentSettings(root: string, input: unknown) {
+  const settings = settingsSchema.parse(input);
+  await atomic(settingsFile(root), JSON.stringify(settings, null, 2) + '\n');
+  return settings;
+}
 
 async function executable(name: Provider, path: string) {
-  // Never resolve a CLI relative to the photo workspace, or through a shell.
+  // Resolve only fixed names in absolute PATH entries, never in the photo workspace.
+  const base = name === 'antigravity' ? 'agy' : name;
+  const extensions = process.platform === 'win32' ? ['.exe', '.cmd'] : [''];
   for (const dir of path.split(delimiter).filter(isAbsolute)) {
-    const file = join(dir, process.platform === 'win32' ? name + '.exe' : name);
-    try {
-      await access(file, constants.X_OK);
-      if ((await stat(file)).isFile()) return file;
-    } catch {
-      // Missing or inaccessible PATH entry.
+    for (const ext of extensions) {
+      const file = join(dir, base + ext);
+      try {
+        await access(file, constants.X_OK);
+        if ((await stat(file)).isFile()) return file;
+      } catch {
+        // Missing or inaccessible PATH entry.
+      }
     }
   }
 }
 
-function parseOutput(provider: Provider, stdout: string): unknown {
-  // Codex emits JSONL events, Claude wraps the final answer in a result object.
-  if (provider === 'claude') {
-    const response = JSON.parse(stdout.trim().split(/\r?\n/).at(-1)!);
-    if (response.is_error) throw Error('Agent failed');
-    return typeof response.result === 'string' ? JSON.parse(response.result) : (response.result ?? response);
+// Read whole JSON objects from CLI event streams or fenced, multiline replies.
+// Braces in quoted summaries and escaped quotes must not change nesting.
+function* objects(text: string) {
+  let start = -1,
+    depth = 0,
+    quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '\\') i++;
+      else if (ch === '"') quoted = false;
+    } else if (ch === '{') {
+      if (depth++ === 0) start = i;
+    } else if (depth && ch === '"') quoted = true;
+    else if (depth && ch === '}' && --depth === 0) yield JSON.parse(text.slice(start, i + 1));
   }
+  if (depth) throw Error('Incomplete agent response');
+}
+
+export function parseOutput(provider: Provider, stdout: string): unknown {
   let answer: unknown;
-  for (const line of stdout.trim().split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const event = JSON.parse(line);
+  for (const event of objects(stdout)) {
+    if (provider === 'antigravity' && (event.status === 'ERROR' || Boolean(event.error)))
+      throw Error('Agent failed');
     if (event.is_error || event.type === 'turn.failed' || event.type === 'error') throw Error('Agent failed');
-    if (event.type === 'item.completed' && event.item?.type === 'agent_message') answer = event.item.text;
+    if (provider === 'codex' && event.type === 'item.completed' && event.item?.type === 'agent_message')
+      answer = event.item.text;
+    else if (provider === 'antigravity' && typeof event.response === 'string') answer = event.response;
+    else if (provider === 'claude' && 'result' in event) answer = event.result;
     else if ('summary' in event) answer = event;
   }
-  return typeof answer === 'string' ? JSON.parse(answer) : answer;
+  if (typeof answer === 'string') {
+    const replies = [...objects(answer)];
+    if (replies.length !== 1) throw Error('Expected one agent command');
+    return replies[0];
+  }
+  if (!answer) throw Error('Missing agent response');
+  return answer;
 }
 
 async function execute(
@@ -90,48 +139,77 @@ async function execute(
         },
       }) + '\n';
   }
+  // agy requires the request on argv. Only stage the stripped preview in this
+  // invocation's private directory and keep the sandbox enabled in both modes.
+  if (provider === 'antigravity' && preview) {
+    await copyFile(preview, join(cwd, 'preview.jpg'), constants.COPYFILE_EXCL);
+    input =
+      'Read ./preview.jpg in the current directory to inspect the photo visually before answering.\n' + input;
+  }
   const args =
-    provider === 'codex'
+    provider === 'antigravity'
       ? [
-          'exec',
-          ...(preview ? ['-i', preview] : []),
-          '--json',
-          '--skip-git-repo-check',
-          '--ephemeral',
-          '--ignore-user-config',
-          '--sandbox',
-          'read-only',
-          '--disable',
-          'shell_tool',
-          '--disable',
-          'apps',
-          '--disable',
-          'hooks',
-          '--disable',
-          'multi_agent',
-          '-c',
-          'web_search="disabled"',
-          '-',
-        ]
-      : [
-          '-p',
-          ...(preview
-            ? ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
-            : ['--output-format', 'json']),
-          '--tools',
-          '',
-          '--strict-mcp-config',
-          '--safe-mode',
+          '--print=' + (file.endsWith('.cmd') ? input.replace(/[\r\n]+/g, ' ') : input),
+          '--output-format',
+          'json',
+          '--effort',
+          'low',
           '--disable-slash-commands',
-          '--no-session-persistence',
-          '--permission-mode',
-          'dontAsk',
-        ];
+          '--sandbox',
+          '--print-timeout',
+          Math.ceil(timeoutMs / 1000) + 's',
+          ...(preview ? ['--dangerously-skip-permissions'] : []),
+        ]
+      : provider === 'codex'
+        ? [
+            'exec',
+            ...(preview ? ['-i', preview] : []),
+            '--json',
+            '--skip-git-repo-check',
+            '--ephemeral',
+            '--ignore-user-config',
+            '--sandbox',
+            'read-only',
+            '--disable',
+            'shell_tool',
+            '--disable',
+            'apps',
+            '--disable',
+            'hooks',
+            '--disable',
+            'multi_agent',
+            '-c',
+            'web_search="disabled"',
+            '-c',
+            'model_reasoning_effort="low"',
+            '-c',
+            'approval_policy="never"',
+            '-',
+          ]
+        : [
+            '-p',
+            ...(preview
+              ? ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
+              : ['--output-format', 'json']),
+            '--tools',
+            '',
+            '--strict-mcp-config',
+            '--safe-mode',
+            '--disable-slash-commands',
+            '--no-session-persistence',
+            '--permission-mode',
+            'dontAsk',
+          ];
   return new Promise<string>((resolve, reject) => {
-    // Keep prompts off the process list. Kill the whole CLI process group on timeout,
+    // Kill the whole CLI process group on timeout,
     // including any native executable launched by an npm wrapper.
     const detached = process.platform !== 'win32';
-    const child = spawn(file, args, { cwd, detached, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    const child = crossSpawn.spawn(file, args, {
+      cwd,
+      detached,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
     const chunks: Buffer[] = [];
     let size = 0;
     const stop = () => {
@@ -159,38 +237,59 @@ async function execute(
       else resolve(Buffer.concat(chunks).toString());
     });
     child.stdin.on('error', stop);
-    child.stdin.end(input);
+    child.stdin.end(provider === 'antigravity' ? undefined : input);
   });
 }
 
-export function createAgentBridge(path = process.env.PATH ?? '', timeoutMs = 30_000) {
+export function createAgentBridge(path = process.env.PATH ?? '', timeoutMs = 60_000) {
   let cache: Promise<Map<Provider, string>> | undefined;
   async function detect() {
     const files = new Map<Provider, string>();
-    for (const name of names) {
+    for (const name of agentProviders) {
       const file = await executable(name, path);
       if (file) files.set(name, file);
     }
     return files;
   }
   const installed = () => (cache ??= detect());
+  async function status(settings: Partial<AgentSettings> = {}): Promise<AgentStatus> {
+    const { order, disabled } = settingsSchema.parse({ order: [], ...settings });
+    const files = await installed();
+    const providers = order.filter((name) => files.has(name) && !disabled.includes(name));
+    return {
+      available: providers.length > 0,
+      providers,
+      installed: [...files.keys()],
+      order,
+      disabled,
+      active: providers[0] ?? 'smart',
+    };
+  }
   return {
-    async status() {
-      const providers = [...(await installed()).keys()];
-      return { available: !!providers.length, providers, active: providers[0] ?? 'smart' };
-    },
-    async invoke(provider: Provider | 'auto', input: string, preview?: string) {
+    status,
+    async invoke(
+      provider: Provider | 'auto',
+      input: string,
+      preview?: string,
+      validate: (value: unknown) => AgentCommandResult = (value) => agentCommandResultSchema.parse(value),
+      settings?: Partial<AgentSettings>,
+    ) {
       const files = await installed();
-      const active = provider === 'auto' ? files.keys().next().value : provider;
-      const file = active && files.get(active);
-      if (!active || !file) throw Error('Agent not installed');
-      const cwd = await mkdtemp(join(tmpdir(), 'lookroom-agent-'));
-      try {
-        const output = await execute(file, active, input, cwd, timeoutMs, preview);
-        return { engine: active, result: parseOutput(active, output) };
-      } finally {
-        await rm(cwd, { recursive: true, force: true });
+      let failure: unknown = Error('Agent not installed');
+      for (const active of (await status(settings)).providers) {
+        const file = files.get(active)!;
+        if (provider !== 'auto' && active !== provider) continue;
+        const cwd = await mkdtemp(join(tmpdir(), 'lookroom-agent-'));
+        try {
+          const output = await execute(file, active, input, cwd, timeoutMs, preview);
+          return { engine: active, result: validate(parseOutput(active, output)) };
+        } catch (error) {
+          failure = error;
+        } finally {
+          await rm(cwd, { recursive: true, force: true });
+        }
       }
+      throw failure;
     },
   };
 }

@@ -1,6 +1,6 @@
 import { it, expect } from 'vitest';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -165,11 +165,28 @@ it.skipIf(!chrome)(
           });
           await toast.getByText('되돌리기').waitFor();
           expect(await toast.getByText('AI 재분석').count()).toBe(0);
-          expect(await toast.textContent()).toContain('Local Smart');
+          expect(await toast.textContent()).toContain('AI 응답을 받지 못해 기본 방식으로 적용했어요.');
           expect((await adapter.loadState()).variants).toHaveLength(1);
           await toast.getByText('되돌리기').click();
           await expect.poll(async () => (await adapter.loadState()).variants).toHaveLength(0);
 
+          await run('성수동 브런치 느낌으로 보정해줘', false);
+          const single = await adapter.loadState();
+          expect(single.variants).toHaveLength(1);
+          await run('가운데 피사체(여자친구)에 포커스되도록 해줘.', false);
+          const focused = await adapter.loadState();
+          expect(focused.variants).toHaveLength(1);
+          expect(focused.activeVariantId).toBe(single.activeVariantId);
+          expect(focused.variants[0].recipe.effects.focus).toMatchObject({
+            mode: 'subject',
+            center: [0.5, 0.5],
+          });
+          await toast.getByText('되돌리기').click();
+          await expect
+            .poll(async () => (await adapter.loadState()).variants[0].recipe.effects.focus.mode)
+            .toBe('off');
+          await page.keyboard.press('Control+z');
+          await expect.poll(async () => (await adapter.loadState()).variants).toHaveLength(0);
           await run('네이버 블로그 966 내보내기');
           const modal = page.getByRole('dialog', { name: '내보내기' });
           expect(await modal.getByLabel('게시 위치').inputValue()).toBe('naver-blog');
@@ -227,9 +244,93 @@ it.skipIf(!chrome)(
           await run('영문');
           await toast.getByText('Re-run with AI').waitFor();
           await page.getByRole('button', { name: 'Chat with AI', exact: true }).click();
-          await page.getByPlaceholder('What should we adjust?', { exact: false }).fill('Grid view');
+          await page.getByPlaceholder('Try “Focus on the person in the middle”').fill('Grid view');
           await page.getByText('Instant', { exact: true }).waitFor();
           expect(errors).toEqual([]);
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await server.close();
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+  30000,
+);
+
+it.skipIf(!chrome)(
+  'opens AI priority and saves reordered, disabled and reset providers via the local adapter',
+  async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'lookroom-priority-'));
+    try {
+      await copyFile(
+        new URL('../../../apps/web/public/samples/food.jpg', import.meta.url),
+        join(cwd, 'a.jpg'),
+      );
+      await writeFile(join(cwd, process.platform === 'win32' ? 'agy.exe' : 'agy'), '', { mode: 0o700 });
+      expect(await runCli(['init', '--cwd', cwd], { stdout: () => {}, stderr: console.error })).toBe(0);
+      const server = await createStudioServer({ cwd, port: 0, agentPath: cwd });
+      try {
+        const adapter = createLocalStudioAdapter(server.url);
+        const browser = await chromium.launch({ executablePath: chrome });
+        try {
+          const page = await browser.newPage();
+          page.setDefaultTimeout(6000);
+          await page.goto(server.url);
+          await page.locator('.lr-frame').waitFor();
+          await page.keyboard.press('Meta+k');
+          const dock = page.locator('.lr-command');
+          const toggle = dock.getByRole('button', { name: 'AI 연결 순서' });
+          const panel = dock.getByRole('region', { name: 'AI 연결 순서' });
+          await toggle.waitFor();
+          expect(await panel.count()).toBe(0);
+          await toggle.click();
+          await panel.getByText('위 순서대로 AI를 연결해요. 실패하면 다음 AI로 자동 전환돼요.').waitFor();
+          expect(await panel.getByText('설치됨', { exact: true }).count()).toBe(1);
+          expect(await panel.getByText('미설치', { exact: true }).count()).toBe(2);
+          const names = () => panel.locator('.lr-provider-row > span:nth-child(2)').allTextContents();
+          expect(await names()).toEqual(['Codex', 'Antigravity', 'Claude']);
+          expect(await panel.getByRole('button', { name: 'Codex 위로 올리기' }).isDisabled()).toBe(true);
+          expect(await panel.getByRole('button', { name: 'Claude 아래로 내리기' }).isDisabled()).toBe(true);
+          const save = async (name: string, role: 'button' | 'switch' = 'button') => {
+            const response = page.waitForResponse(
+              (r) => r.url().endsWith('/api/agent/settings') && r.request().method() === 'PUT',
+            );
+            await panel.getByRole(role, { name }).click();
+            const saved = await response;
+            expect(saved.ok()).toBe(true);
+            return saved.request().postDataJSON();
+          };
+          const order = ['antigravity', 'codex', 'claude'];
+          expect(await save('Antigravity 위로 올리기')).toEqual({ order, disabled: [] });
+          await expect.poll(names).toEqual(['Antigravity', 'Codex', 'Claude']);
+          await dock.getByRole('textbox').fill('자연스럽게 보정해줘');
+          await dock.locator('.lr-provider', { hasText: 'Antigravity' }).waitFor();
+          expect(await save('Antigravity 사용', 'switch')).toEqual({ order, disabled: ['antigravity'] });
+          await dock.getByText('Local Smart').waitFor();
+          expect(await adapter.agentStatus!()).toMatchObject({
+            order,
+            disabled: ['antigravity'],
+            active: 'smart',
+          });
+          await page.keyboard.press('Escape');
+          await dock.waitFor({ state: 'hidden' });
+          await page.keyboard.press('Meta+k');
+          await toggle.click();
+          await expect.poll(names).toEqual(['Antigravity', 'Codex', 'Claude']);
+          expect(
+            await panel.getByRole('switch', { name: 'Antigravity 사용' }).getAttribute('aria-checked'),
+          ).toBe('false');
+          expect(await save('기본 순서')).toEqual({
+            order: ['codex', 'antigravity', 'claude'],
+            disabled: [],
+          });
+          await expect.poll(names).toEqual(['Codex', 'Antigravity', 'Claude']);
+          expect(await panel.getByRole('switch', { checked: true }).count()).toBe(3);
+          await toggle.click();
+          await panel.waitFor({ state: 'hidden' });
         } finally {
           await browser.close();
         }
@@ -283,6 +384,38 @@ it.skipIf(!chrome)(
           const pixels = await page.screenshot({ clip });
           await page.keyboard.press('Meta+k');
           await input.waitFor();
+          expect(await page.locator('link[href*="pretendardvariable-dynamic-subset"]').count()).toBe(1);
+          const typography = await page.evaluate(() => {
+            const style = (selector: string, pseudo?: string) =>
+              getComputedStyle(document.querySelector(selector)!, pseudo);
+            return {
+              font: style('.lr').fontFamily,
+              smoothing: style('.lr').getPropertyValue('-webkit-font-smoothing'),
+              weights: [
+                '.lr-brand',
+                '.lr-captions strong',
+                '.lr-fixed b',
+                '.lr-command-trigger',
+                'header .lr-primary',
+                '.lr-segment button[aria-pressed=true]',
+                '.lr-segment button[aria-pressed=false]',
+                '.lr-prompt input',
+              ].map((selector) => style(selector).fontWeight),
+              prompt: style('.lr-prompt input').fontSize,
+              placeholder: style('.lr-prompt input', '::placeholder').fontSize,
+              padding: style('.lr-prompt').paddingTop,
+              stroke: style('.lr svg:not(.lr-curve)').strokeWidth,
+            };
+          });
+          expect(typography).toEqual({
+            font: expect.stringContaining('Pretendard Variable'),
+            smoothing: 'antialiased',
+            weights: ['600', '550', '500', '550', '550', '500', '400', '400'],
+            prompt: '14px',
+            placeholder: '13px',
+            padding: '11px',
+            stroke: '1.5px',
+          });
           expect(await dock.evaluate((el) => getComputedStyle(el).animationName)).toBe('lr-cmd-enter');
           await dock.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => {}));
           expect(await page.locator(':modal').count()).toBe(0);
@@ -362,7 +495,7 @@ it.skipIf(!chrome)(
             release();
           }
           await dock.waitFor({ state: 'hidden' });
-          await toast.getByText('적용됨:', { exact: false }).waitFor();
+          await toast.getByText('AI 응답을 받지 못해 기본 방식으로 적용했어요.', { exact: false }).waitFor();
           await page.locator('.lr-applied .lr-survey').waitFor();
           await page.emulateMedia({ reducedMotion: 'reduce' });
           await page.setViewportSize({ width: 390, height: 844 });

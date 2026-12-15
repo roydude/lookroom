@@ -6,6 +6,7 @@ import {
   summarizeRecipeChips,
   validateRecipe,
   type AgentCommandResult,
+  type agentProviders,
   type CommandRequest,
   type ExportPrefill,
   type ShortcutDictionary,
@@ -297,6 +298,8 @@ type Endpoint<Body, Response = StudioState> = { body: Body; response: Response }
 export interface StudioApi {
   'GET /api/history': Endpoint<never, { items: HistoryItem[] }>;
   'GET /api/agent/status': Endpoint<never, AgentStatus>;
+  'PUT /api/agent/settings': Endpoint<AgentSettings, AgentStatus>;
+  'POST /api/command': Endpoint<CommandRequest, CommandResponse>;
   'POST /api/agent/command': Endpoint<CommandRequest, CommandResponse>;
   'GET /api/shortcuts': Endpoint<never, ShortcutDictionary>;
   'POST /api/shortcuts': Endpoint<ShortcutUpdate, ShortcutDictionary>;
@@ -322,12 +325,19 @@ export interface StudioApi {
   'POST /api/history/redo': Endpoint<unknown>;
 }
 
-export interface AgentStatus {
+export type Provider = (typeof agentProviders)[number];
+export interface AgentSettings {
+  order: Provider[];
+  disabled?: Provider[];
+}
+export interface AgentStatus extends Required<AgentSettings> {
   available: boolean;
-  providers: ('codex' | 'claude')[];
-  active: 'codex' | 'claude' | 'smart';
+  providers: Provider[];
+  installed: Provider[];
+  active: Provider | 'smart';
 }
 export interface CommandResponse {
+  fallback?: boolean;
   uiCommandId?: string;
   state: StudioState;
   engine: string;
@@ -433,6 +443,7 @@ export function commandResponse(
   return {
     state,
     engine,
+    fallback: engine === 'smart-fallback',
     canUndo,
     chips,
     summary: request.locale === 'en' ? (result.summaryEn ?? result.summary) : result.summary,

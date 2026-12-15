@@ -12,6 +12,7 @@ import { parseCubeLut, createDefaultRecipe, mergeRecipe } from '@lookroom/core';
 import { renderCompareSheet, renderImageFile } from '@lookroom/engine';
 import { runCli, createStudioServer, extractAppleVisionMask, hasNativeAppleVision } from '../src/index.js';
 import { deleteVariant, mutate, rewind, readState } from '../src/workspace.js';
+import { createAgentBridge, parseOutput } from '../src/agent.js';
 import { recipeForPhoto } from '../src/contract.js';
 import type { StudioState, ServerMessage } from '../src/contract.js';
 let dir: string;
@@ -304,7 +305,14 @@ async function commands(agentPath = '', agentTimeoutMs = 3000) {
 it('runs offline, pre-fills export without writing files and undoes a batch as one agent edit', async () => {
   const { api, run, close } = await commands();
   try {
-    expect(await api('agent/status')).toEqual({ available: false, providers: [], active: 'smart' });
+    expect(await api('agent/status')).toEqual({
+      available: false,
+      providers: [],
+      active: 'smart',
+      installed: [],
+      order: ['codex', 'antigravity', 'claude'],
+      disabled: [],
+    });
     const before = await api('state');
     const preview = await run('네이버 블로그 966 내보내기');
     expect(preview).toMatchObject({
@@ -355,8 +363,8 @@ it('saves, runs, counts and deletes portable shortcuts in the workspace', async 
   }
 });
 
-// Exercise real PATH lookup, child_process I/O and the two provider envelopes without credentials.
-async function mockAgent(provider: 'codex' | 'claude', script: string) {
+// Exercise real PATH lookup, child_process I/O and provider envelopes without credentials.
+async function mockAgent(provider: 'codex' | 'agy' | 'claude', script: string) {
   await writeFile(file(provider), '#!' + process.execPath + '\n' + script, { mode: 0o700 });
 }
 it.skipIf(process.platform === 'win32')(
@@ -367,7 +375,8 @@ it.skipIf(process.platform === 'win32')(
       `
     const text = require('node:fs').readFileSync(0, 'utf8');
     const context = JSON.parse(text.trim().split('\\n').at(-1));
-    if (!process.argv.includes('--json') || process.argv.includes(context.prompt) ||
+    if (!process.argv.includes('model_reasoning_effort="low"') || !process.argv.includes('approval_policy="never"') ||
+        !process.argv.includes('--json') || process.argv.includes(context.prompt) ||
         !context.selection.activePhotoId || !context.recipe.light || !context.catalog.length ||
         !context.analysis.colorCast || context.analysis.exif || context.analysis.histograms) process.exit(1);
     const result = {summary: '그림자를 올렸어요', recipePatch: {light: {shadows: context.recipe.light.shadows + 10}}};
@@ -393,6 +402,9 @@ it.skipIf(process.platform === 'win32')(
       expect(await api('agent/status')).toEqual({
         available: true,
         providers: ['codex', 'claude'],
+        installed: ['codex', 'claude'],
+        order: ['codex', 'antigravity', 'claude'],
+        disabled: [],
         active: 'codex',
       });
       expect((await run('노란기 -20')).engine).toBe('local');
@@ -434,7 +446,7 @@ it.skipIf(process.platform === 'win32')('falls back for invalid, failed and stal
   try {
     for (const reason of ['invalid-demo', 'broken-demo', 'blocked-demo']) {
       const response = await run(reason + ' 성수동 브런치 4종');
-      expect(response.engine).toBe('smart-fallback');
+      expect(response).toMatchObject({ engine: 'smart-fallback', fallback: true });
       expect(response.summary).not.toBe('invalid');
     }
     expect(await readdir(dir)).not.toContain('export');
@@ -875,4 +887,258 @@ it.skipIf(process.platform !== 'darwin')(
     }
   },
   30_000,
+);
+
+it('reads balanced replies inside fences, JSONL messages and extra text', () => {
+  const command = {
+    summary: 'A } brace and "quoted" { text',
+    focusTarget: { mode: 'subject', center: [0.2, 0.6] },
+  };
+  const fenced = ['Here is the edit:', '```json', JSON.stringify(command, null, 2), '```', 'Done.'].join(
+    '\n',
+  );
+  for (const provider of ['codex', 'claude'] as const) expect(parseOutput(provider, fenced)).toEqual(command);
+  const message = JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: fenced } });
+  expect(parseOutput('codex', message + '\n{"type":"turn.completed"}')).toEqual(command);
+  expect(parseOutput('claude', JSON.stringify({ type: 'result', result: fenced }))).toEqual(command);
+  for (const response of [JSON.stringify(command), fenced]) {
+    const output = JSON.stringify({ status: 'SUCCESS', response });
+    expect(parseOutput('antigravity', output)).toEqual(command);
+    for (const failure of [{ status: 'ERROR' }, { error: 'out of credits' }])
+      expect(() => parseOutput('antigravity', JSON.stringify({ response, ...failure }))).toThrow(
+        'Agent failed',
+      );
+  }
+  expect(() => parseOutput('codex', message + '\n{"type":"turn.failed"}')).toThrow();
+  expect(() => parseOutput('claude', JSON.stringify({ result: fenced + fenced }))).toThrow();
+});
+
+it.skipIf(process.platform === 'win32')(
+  'tries the next installed CLI only in auto mode on failures, invalid output or timeout',
+  async () => {
+    await mockAgent(
+      'codex',
+      `
+    const text = require('node:fs').readFileSync(0,'utf8');
+    const input = JSON.parse(text.trim().split('\\n').at(-1));
+    if (input.prompt.includes('timeout')) setTimeout(()=>{},10000);
+    else if (input.prompt.includes('invalid')) console.log(JSON.stringify({summary:'bad',recipePatch:{amount:99}}));
+    else process.exit(1);
+  `,
+    );
+    await mockAgent(
+      'claude',
+      `
+    const fs = require('node:fs');
+    const input = JSON.parse(fs.readFileSync(0,'utf8'));
+    if (!input.message.content[0].source.data.startsWith('/9j/')) process.exit(1);
+    fs.appendFileSync(${JSON.stringify(file('attempts'))},'1');
+    console.log(JSON.stringify({type:'result',result:'Here is the command '+JSON.stringify({summary:'Got it',recipePatch:{light:{contrast:19}}})+' done.'}));
+  `,
+    );
+    const { run, close } = await commands(dir, 650);
+    try {
+      for (const failure of ['exit', 'invalid', 'timeout']) {
+        const response = await run('soft shadows ' + failure);
+        expect(response).toMatchObject({ engine: 'claude', fallback: false, summary: 'Got it' });
+        expect(response.state.variants).toHaveLength(1);
+        expect(response.state.variants[0].recipe.light.contrast).toBe(19);
+      }
+      expect(await run('soft shadows exit', { provider: 'codex' })).toMatchObject({
+        engine: 'smart-fallback',
+        fallback: true,
+      });
+      expect(await read('attempts')).toBe('111');
+    } finally {
+      await close();
+    }
+  },
+  15000,
+);
+
+it('keeps a failed visual command in place and creates just one new mood by default', async () => {
+  await writeFile(
+    file('a.jpg'),
+    await readFile(new URL('../../../apps/web/public/samples/food.jpg', import.meta.url)),
+  );
+  if (process.platform !== 'win32')
+    await mockAgent('codex', "require('node:fs').readFileSync(0);process.exit(1)");
+  const { run, close } = await commands(dir);
+  try {
+    const first = await run('성수동 브런치 느낌으로 보정해줘');
+    expect(first.state.variants).toHaveLength(1);
+    const id = first.state.activeVariantId;
+    for (const prompt of [
+      '가운데 피사체(여자친구)에 포커스되도록 해줘.',
+      '가운데 피사체(여자친구)에 포커스되도록 해줘.',
+    ]) {
+      const response = await run(prompt);
+      expect(response).toMatchObject({
+        engine: 'smart-fallback',
+        fallback: true,
+        state: { activeVariantId: id },
+      });
+      expect(response.state.variants).toHaveLength(1);
+      const focus = response.state.variants[0].recipe.effects.focus;
+      expect(focus).toMatchObject({ mode: 'subject', center: [0.5, 0.5], amount: 55, bokeh: 35 });
+      expect(focus.maskRef).toMatch((await hasNativeAppleVision()) ? /^vision-/ : /^depth-/);
+    }
+    expect((await run('성수동 브런치 4종 만들어줘')).state.variants).toHaveLength(5);
+  } finally {
+    await close();
+  }
+}, 100000);
+
+it.skipIf(process.platform === 'win32')(
+  'runs agy in isolation with preview-only permissions and keeps Claude last on automatic retry',
+  async () => {
+    const log = JSON.stringify(file('attempts'));
+    await mockAgent(
+      'codex',
+      `
+      const fs = require('node:fs');
+      fs.readFileSync(0);
+      fs.appendFileSync(${log}, 'codex\\n');
+      process.exit(1);
+    `,
+    );
+    await mockAgent(
+      'agy',
+      `
+      const fs = require('node:fs');
+      const args = process.argv.slice(2);
+      fs.appendFileSync(${log}, 'agy\\n');
+      const files = fs.readdirSync('.');
+      fs.writeFileSync(${JSON.stringify(file('agy-input'))}, JSON.stringify({
+        args, cwd: process.cwd(), files, stdin: fs.readFileSync(0,'utf8'),
+        preview: files.length ? fs.readFileSync('preview.jpg').toString('base64') : null,
+      }));
+      if (args[0].includes('bad-json')) console.log('invalid response');
+      else console.log(JSON.stringify({status:'SUCCESS', response:JSON.stringify({
+        summary:'OK', recipePatch:{light:{contrast:11}}
+      })}));
+    `,
+    );
+    await mockAgent(
+      'claude',
+      `
+      const fs = require('node:fs');
+      fs.readFileSync(0);
+      fs.appendFileSync(${log}, 'claude\\n');
+      console.log(JSON.stringify({result:JSON.stringify({summary:'OK',recipePatch:{light:{contrast:12}}})}));
+    `,
+    );
+    const bridge = createAgentBridge(dir, 2500);
+    const flags = [
+      '--output-format',
+      'json',
+      '--effort',
+      'low',
+      '--disable-slash-commands',
+      '--sandbox',
+      '--print-timeout',
+      '3s',
+    ];
+    expect((await bridge.invoke('auto', 'check photo', file('a.jpg'))).engine).toBe('antigravity');
+    expect(await read('attempts')).toBe('codex\nagy\n');
+    const visual = JSON.parse(await read('agy-input'));
+    expect(visual).toEqual({
+      args: [
+        '--print=Read ./preview.jpg in the current directory to inspect the photo visually before answering.\ncheck photo',
+        ...flags,
+        '--dangerously-skip-permissions',
+      ],
+      cwd: expect.stringContaining('lookroom-agent-'),
+      files: ['preview.jpg'],
+      stdin: '',
+      preview: (await readFile(file('a.jpg'))).toString('base64'),
+    });
+    await expect(readdir(visual.cwd)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await bridge.invoke('auto', 'bad-json')).engine).toBe('claude');
+    expect(await read('attempts')).toBe('codex\nagy\ncodex\nagy\nclaude\n');
+    expect(JSON.parse(await read('agy-input'))).toMatchObject({
+      args: ['--print=bad-json', ...flags],
+      files: [],
+      stdin: '',
+      preview: null,
+    });
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'persists validated workspace priorities and uses enabled providers for both command routes',
+  async () => {
+    const order = ['codex', 'antigravity', 'claude'];
+    for (const name of ['codex', 'agy', 'claude'] as const)
+      await mockAgent(
+        name,
+        `
+        const fs = require('node:fs');
+        fs.readFileSync(0);
+        fs.appendFileSync(${JSON.stringify(file('attempts'))}, '${name}\\n');
+        const result = {summary:'Done',recipePatch:{light:{shadows:14}}};
+        console.log(JSON.stringify(${name === 'agy' ? "{status:'SUCCESS',response:JSON.stringify(result)}" : 'result'}));
+      `,
+      );
+    const { url, api, run, close } = await commands(dir);
+    try {
+      expect(await api('agent/status')).toEqual({
+        available: true,
+        installed: order,
+        providers: order,
+        active: 'codex',
+        order,
+        disabled: [],
+      });
+      const settings = { order: ['claude', 'codex', 'antigravity'], disabled: ['codex'] };
+      const saved = await api('agent/settings', { order: ['claude'], disabled: ['codex'] }, 'PUT');
+      expect(saved).toEqual({
+        ...settings,
+        available: true,
+        installed: order,
+        providers: ['claude', 'antigravity'],
+        active: 'claude',
+      });
+      expect(JSON.parse(await read('.lookroom/agent-settings.json'))).toEqual(settings);
+      for (const invalid of [
+        {},
+        { order: ['agy'] },
+        { order: ['codex', 'codex'] },
+        { order, disabled: ['unknown'] },
+        { order, disabled: ['claude', 'claude'] },
+        { order, active: 'codex' },
+      ]) {
+        const res = await fetch(url + '/api/agent/settings', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(invalid),
+        });
+        expect(res.status).toBe(400);
+      }
+      expect(await api('agent/status')).toEqual(saved);
+      expect((await api('command', { prompt: 'soft afternoon glow' })).engine).toBe('claude');
+      expect(await api('agent/settings', { order: [], disabled: ['codex'] }, 'PUT')).toMatchObject({
+        order,
+        providers: ['antigravity', 'claude'],
+        active: 'antigravity',
+      });
+      expect((await run('gentle afternoon light')).engine).toBe('antigravity');
+      expect(await api('agent/settings', { order, disabled: order }, 'PUT')).toMatchObject({
+        available: false,
+        providers: [],
+        active: 'smart',
+        installed: order,
+      });
+      expect((await run('cafe mood')).engine).toBe('smart-fallback');
+      expect(await read('attempts')).toBe('claude\nagy\n');
+      expect(await api('agent/settings', { order: [] }, 'PUT')).toMatchObject({
+        order,
+        disabled: [],
+        providers: order,
+        active: 'codex',
+      });
+    } finally {
+      await close();
+    }
+  },
 );

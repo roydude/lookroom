@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   agentCommandResultSchema,
+  analyzeRgbaBuffer,
+  parseAgentCommand,
   commandShortcutSchema,
   createDefaultRecipe,
   localCommand,
@@ -338,4 +340,74 @@ it('validates visual focus targets as strict photo-specific edits', () => {
   ]) {
     expect(agentCommandResultSchema.safeParse({ ...result, ...patch }).success).toBe(false);
   }
+});
+
+describe('natural focus requests and explicit look counts', () => {
+  const analysis = analyzeRgbaBuffer(Uint8Array.of(130, 110, 90, 255), 1, 1);
+  const interpret = (prompt: string) => smartCommand({ prompt, locale: 'ko' }, catalog, analysis);
+  it('preserves the requested person when no agent responds', () => {
+    const text = '가운데 피사체(여자친구)에 포커스되도록 해줘.';
+    const result = interpret(text);
+    expect(result.focusTarget).toEqual({
+      mode: 'subject',
+      center: [0.5, 0.5],
+      kind: 'person',
+      amount: 55,
+      bokeh: 35,
+      invert: false,
+    });
+    expect(result.createVariants).toBeUndefined();
+    expect(() =>
+      parseAgentCommand({ summary: 'Wrong mood', createVariants: [presets[0].recipe] }, text),
+    ).toThrow();
+  });
+  it('recognizes Korean and English directions, object kinds and optical modes', () => {
+    for (const [prompt, mode, center, kind, amount, invert] of [
+      ['왼쪽 사람만 선명하게 배경 흐려줘', 'subject', [0.28, 0.5], 'person', 55, false],
+      ['오른쪽 남자친구에게 초점을 맞춰줘 64%', 'subject', [0.72, 0.5], 'person', 64, false],
+      ['상단 음식에 깊이 흐리기 28', 'depth', [0.5, 0.3], 'auto', 28, false],
+      ['아래쪽 접시만 원형 포커스 아웃 40', 'radial', [0.5, 0.7], 'auto', 40, true],
+      ['중간 얼굴 인물 모드로 해줘', 'subject', [0.5, 0.5], 'person', 55, false],
+      ['focus on my girlfriend on the left', 'subject', [0.28, 0.5], 'person', 55, false],
+      ['invert tilt blur on top right 72', 'tilt', [0.72, 0.3], 'auto', 72, true],
+      ['lens bokeh at the bottom', 'depth', [0.5, 0.7], 'auto', 55, false],
+      ['portrait mode for the people in the middle', 'subject', [0.5, 0.5], 'person', 55, false],
+      ['분위기 있게 배경을 흐리게 해줘', 'subject', [0.5, 0.5], 'auto', 55, false],
+      ['apply a little blur at 0%', 'subject', [0.5, 0.5], 'auto', 0, false],
+      ['turn up bokeh to 123%', 'subject', [0.5, 0.5], 'auto', 100, false],
+    ] as const) {
+      const result = interpret(prompt);
+      expect(result.focusTarget, prompt).toMatchObject({ mode, center, kind, amount, invert });
+      expect(agentCommandResultSchema.safeParse(result).success).toBe(true);
+    }
+    for (const prompt of [
+      '배경을 흐리지 말아줘',
+      '포커스 하지 마',
+      '초점은 그대로 두고 흐리지마',
+      'do not blur the face',
+      'without bokeh',
+      'no portrait mode',
+    ])
+      expect(interpret(prompt), prompt).toEqual({ summary: expect.any(String) });
+    expect(interpret('포커스 꺼줘').recipePatch?.effects?.focus?.mode).toBe('off');
+  });
+  it('defaults to a single new look and respects explicit counts only', () => {
+    for (const [prompt, count] of [
+      ['성수동 브런치 느낌으로 보정해줘', 1],
+      ['성수동 브런치 4종 만들어줘', 4],
+      ['보정안 2개 만들어줘', 2],
+      ['필름 3종', 3],
+      ['분위기 4가지', 4],
+      ['4 looks', 4],
+      ['3 variants', 3],
+      ['warm brunch', 1],
+      ['14 looks', 1],
+      ['brunch mood 0.4', 1],
+    ] as const) {
+      expect(interpret(prompt).createVariants, prompt).toHaveLength(count);
+    }
+    const four = { summary: 'Four looks', createVariants: presets.slice(0, 4).map((p) => p.recipe) };
+    expect(() => parseAgentCommand(four, 'warm brunch')).toThrow();
+    expect(parseAgentCommand(four, '4 looks').createVariants).toHaveLength(4);
+  });
 });

@@ -39,10 +39,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('matches bilingual prompts and produces four distinct validated looks', () => {
+it('defaults to one look and produces four distinct validated looks on explicit request', () => {
   for (const locale of ['ko', 'en'] as const)
     labels[locale].examples.forEach((prompt, i) => {
-      const result = localCopilot(prompt, neutral, locale);
+      expect(localCopilot(prompt, neutral, locale).recipes).toHaveLength(1);
+      const result = localCopilot(prompt + (locale === 'ko' ? ' 4종' : ' 4 looks'), neutral, locale);
       expect(result.recipes).toHaveLength(4);
       for (const key of ['name', 'nameEn'] as const) {
         const titles = result.recipes.map((r) => r[key]!);
@@ -69,12 +70,12 @@ it('validates provider values, falls back on failure and skips thumbnails locall
   expect(proxy).not.toHaveBeenCalled();
   const recipes = local.recipes.map(({ name, color, light }) => ({ name, color, light }));
   const response = () => parseSuggestions(JSON.stringify({ recipes, diagnosis: 'ok' }), local.recipes);
-  expect(response().recipes).toHaveLength(4);
+  expect(response().recipes).toHaveLength(1);
   recipes[0].light.exposure = 10;
   expect(response).toThrow();
   const result = await generate('cafe', neutral, 'en', 'gpt-4o-mini', 'test', proxy);
   expect(result.diagnosis).toContain(labels.en.fallback);
-  expect(result.recipes).toHaveLength(4);
+  expect(result.recipes).toHaveLength(1);
 });
 it('round-trips Korean recipe hashes and ignores invalid data', () => {
   const recipe = presets[0].recipe;
@@ -99,7 +100,7 @@ it('supports session history, recipe reuse, photo selection and exposure sync wi
   const initial = await adapter.loadState();
   expect(adapter.volatile).toBe(true);
   expect(initial.photos).toHaveLength(3);
-  expect(initial.variants).toHaveLength(4);
+  expect(initial.variants).toHaveLength(1);
   const added = await adapter.addVariant({ recipe: { light: { contrast: 19 } } });
   const id = added.activeVariantId!;
   const updated = await adapter.updateVariant(id, { recipe: { light: { contrast: 29 } } });
@@ -120,7 +121,8 @@ it('supports session history, recipe reuse, photo selection and exposure sync wi
 it('persists look deletion and restores order and bindings on undo', async () => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   const adapter = new BrowserStudioAdapter(sample);
-  const { variants } = await adapter.loadState();
+  await adapter.loadState();
+  const { variants } = await adapter.addVariant({ name: 'Second' });
   const before = await adapter.select({ activeVariantId: variants[1].id, compareTarget: variants[0].id });
   const removed = await adapter.deleteVariant(variants[1].id);
   expect(removed.activeVariantId).toBe(variants[0].id);
@@ -625,12 +627,14 @@ it('renders masked subject focus in the browser export worker while preserving f
   }
 });
 
-const chrome = process.env.CHROME_PATH ?? [
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-  chromium.executablePath(),
-].find((path) => existsSync(path));
+const chrome =
+  process.env.CHROME_PATH ??
+  [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    chromium.executablePath(),
+  ].find((path) => existsSync(path));
 
 it.skipIf(!chrome)(
   'Web Subject and Depth share a consent gate, live progress and a reusable tap-to-focus map',
@@ -706,3 +710,28 @@ it.skipIf(!chrome)(
   },
   30000,
 );
+
+it('keeps natural focus edits on the active Web look, including offline BYOK fallback', async () => {
+  vi.stubGlobal('indexedDB', undefined);
+  const adapter = new BrowserStudioAdapter(sample);
+  const before = await adapter.loadState();
+  const run = (prompt: string) => adapter.runCommand({ locale: 'ko', prompt });
+  const focused = await run('가운데 피사체(여자친구)에 포커스되도록 해줘.');
+  expect(focused.engine).toBe('smart');
+  expect(focused.state.activeVariantId).toBe(before.activeVariantId);
+  expect(focused.state.variants).toHaveLength(1);
+  expect(focused.state.variants[0].recipe.effects.focus).toMatchObject({
+    mode: 'subject',
+    center: [0.5, 0.5],
+    amount: 55,
+    maskRef: 'depth-cafe',
+  });
+  adapter.commandSettings = { model: 'gpt-4o-mini', key: 'test' };
+  vi.spyOn(images, 'preview').mockRejectedValue(Error('offline'));
+  const offline = await run('오른쪽에 초점을 맞춰줘');
+  expect(offline).toMatchObject({ engine: 'smart-fallback', fallback: true });
+  expect(offline.state.variants).toHaveLength(1);
+  expect(offline.state.variants[0].recipe.effects.focus.center).toEqual([0.72, 0.5]);
+  expect((await run('성수동 브런치 느낌으로 보정해줘')).state.variants).toHaveLength(2);
+  expect((await run('성수동 브런치 4종 만들어줘')).state.variants).toHaveLength(6);
+});

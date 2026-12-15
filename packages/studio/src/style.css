@@ -17,7 +17,11 @@
     Inter,
     -apple-system,
     BlinkMacSystemFont,
+    system-ui,
     sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
   height: 100dvh;
   display: grid;
@@ -51,6 +55,7 @@
   & input {
     color: inherit;
     font: inherit;
+    letter-spacing: inherit;
     accent-color: var(--ink);
     min-width: 0;
   }
@@ -61,6 +66,13 @@
     background: transparent;
     border-radius: 7px;
     padding: 5px 8px;
+    font-weight: 400;
+  }
+  & b,
+  & strong,
+  & output,
+  & fieldset label,
+  & button[aria-pressed='true'] {
     font-weight: 500;
   }
   & button,
@@ -85,7 +97,7 @@
     background: var(--ink);
     color: var(--panel);
     padding: 6px 14px;
-    font-weight: 600;
+    font-weight: 550;
   }
   & button.lr-primary:hover {
     opacity: 0.85;
@@ -105,7 +117,7 @@
   & svg:not(.lr-curve) {
     width: 16px;
     height: 16px;
-    stroke-width: 1.8;
+    stroke-width: 1.5;
     flex: none;
   }
   & header,
@@ -137,7 +149,7 @@
     z-index: 4;
   }
   & .lr-brand {
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: -0.65px;
     font-size: 17px;
     margin-right: 8px;
@@ -145,7 +157,6 @@
   & .lr-brand svg {
     width: 21px;
     height: 21px;
-    stroke-width: 2.2;
   }
   & .lr-count {
     font-size: 12px;
@@ -159,7 +170,7 @@
   }
   & .lr-language [aria-current='true'] {
     color: var(--ink);
-    font-weight: 750;
+    font-weight: 500;
   }
   & .lr-segment {
     gap: 1px;
@@ -176,7 +187,7 @@
   & .lr-segment button[aria-pressed='true'] {
     background: var(--panel);
     color: var(--ink);
-    font-weight: 650;
+    font-weight: 500;
     box-shadow: 0 1px 3px #0002;
   }
   & .lr-scroll,
@@ -229,7 +240,6 @@
   }
   & .lr-film i svg {
     width: 12px;
-    stroke-width: 3;
   }
   & .lr-sync {
     font-size: 12px;
@@ -333,7 +343,6 @@
   & .lr-handle svg {
     width: 24px;
     height: 24px;
-    stroke-width: 2.2;
   }
   & .lr-handle:hover,
   & .lr-frame:active .lr-handle {
@@ -358,7 +367,7 @@
     color: white;
     background: rgba(15, 15, 18, 0.62);
     backdrop-filter: blur(8px);
-    font-weight: 600;
+    font-weight: 550;
     transition: opacity 0.18s;
     max-width: 85%;
   }
@@ -379,6 +388,9 @@
   }
   & .lr-captions > div:last-child {
     text-align: right;
+  }
+  & .lr-captions strong {
+    font-weight: 550;
   }
   & .lr-captions strong,
   & .lr-dialog strong {
@@ -474,7 +486,7 @@
   & .lr-tile[aria-pressed='true'] {
     border-color: var(--ink);
     box-shadow: 0 0 0 1px var(--ink);
-    font-weight: 650;
+    font-weight: 500;
     background: transparent;
   }
   & .lr-tile span {
@@ -583,12 +595,12 @@
   & .lr-diag-tone {
     background: var(--shade);
     color: var(--ink);
-    font-weight: 600;
+    font-weight: 500;
   }
   & .lr-diag-cast {
     background: color-mix(in srgb, var(--focus) 14%, transparent);
     color: var(--focus);
-    font-weight: 650;
+    font-weight: 500;
   }
   & .lr-diag-metric {
     background: transparent;
@@ -601,13 +613,13 @@
   }
   & .lr-diag-value {
     color: var(--ink);
-    font-weight: 700;
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
   & .lr-fixed .lr-slider {
     margin: 13px 0;
     grid-template-columns: auto 1fr 40px;
-    font-weight: 600;
+    font-weight: 500;
   }
   & .lr-inspector .lr-scroll {
     flex: 1;
@@ -689,7 +701,7 @@
     top: 10px;
     transform: translateX(-50%);
     font-size: 11px;
-    font-weight: 550;
+    font-weight: 500;
   }
   & .lr-pad span:nth-child(2),
   & .lr-pad span:nth-child(3) {
@@ -769,7 +781,7 @@
   & summary {
     cursor: pointer;
     padding: 11px 0;
-    font-weight: 600;
+    font-weight: 500;
   }
   & .lr-dots {
     margin: 6px 4px 12px;
@@ -1024,7 +1036,7 @@
       linear-gradient(115deg, #ab8df6, #7a9aff) border-box;
     color: light-dark(#4835a5, #dbd8ff);
     box-shadow: 0 2px 7px rgb(108 86 218 / 12%);
-    font-weight: 650;
+    font-weight: 550;
     &:hover:not(:disabled),
     &[aria-expanded='true'] {
       --tint: light-dark(#e4dcff, #47356e);
@@ -1072,7 +1084,7 @@
         padding: 0;
       }
       & .lr-prompt {
-        padding: 12px 16px;
+        padding: 11px 16px;
         border-radius: 17px;
         border: 1px solid var(--focus);
         animation: lr-cmd-processing 1.25s ease-in-out infinite alternate;
@@ -1082,7 +1094,7 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 12px 0;
+      padding: 11px 0;
       border-bottom: 1px solid var(--line);
       & > svg {
         width: 20px;
@@ -1094,10 +1106,11 @@
         background: none;
         border: 0;
         padding: 4px 0;
-        font-size: 16px;
+        font-size: 14px;
+        font-weight: 400;
         &::placeholder {
           color: var(--muted);
-          font-size: 14px;
+          font-size: 13px;
         }
       }
       &:focus-within {
@@ -1134,7 +1147,7 @@
     }
     & .lr-route {
       font-size: 11px;
-      font-weight: 600;
+      font-weight: 500;
       border-radius: 12px;
       padding: 4px 9px;
       color: var(--focus);
@@ -1148,14 +1161,100 @@
         color: light-dark(#176444, #94dfbb);
       }
     }
-    & .lr-wrap {
+    & .lr-suggestions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
       padding: 9px 0;
+      & > button {
+        flex: none;
+        color: var(--muted);
+        padding: 6px;
+        &[aria-expanded='true'] {
+          color: var(--focus);
+          background: var(--shade);
+        }
+      }
+    }
+    & .lr-wrap {
+      flex: 1;
+      min-width: 0;
       & button {
         max-width: 100%;
       }
       & span {
         overflow: hidden;
         text-overflow: ellipsis;
+      }
+    }
+    & .lr-priority {
+      border-top: 1px solid var(--line);
+      padding: 6px 0 9px;
+      font-size: 12px;
+      & .lr-row {
+        margin-bottom: 4px;
+        word-break: keep-all;
+        & button {
+          flex: none;
+          color: var(--focus);
+        }
+      }
+    }
+    & .lr-provider-row {
+      display: grid;
+      align-items: center;
+      grid-template-columns: 20px 1fr auto 28px 28px 36px;
+      gap: 4px;
+      padding-block: 2px;
+      font-weight: 500;
+      & .lr-rank,
+      & .lr-install {
+        font-size: 11px;
+        text-align: center;
+        border-radius: 12px;
+        background: var(--shade);
+        color: var(--muted);
+        line-height: 20px;
+      }
+      & .lr-install {
+        font-weight: 400;
+        padding-inline: 7px;
+        &[data-ready='true'] {
+          color: light-dark(#176444, #94dfbb);
+          background: color-mix(in srgb, currentColor 10%, transparent);
+        }
+      }
+      & button {
+        padding: 5px;
+      }
+      & [role='switch'] {
+        padding: 0;
+        height: 28px;
+        position: relative;
+        border-radius: 14px;
+        &::before,
+        &::after {
+          content: '';
+          position: absolute;
+          border-radius: 10px;
+        }
+        &::before {
+          width: 30px;
+          height: 18px;
+          background: var(--muted);
+        }
+        &::after {
+          width: 14px;
+          height: 14px;
+          background: var(--panel);
+          transform: translateX(-6px);
+        }
+        &[aria-checked='true']::before {
+          background: var(--focus);
+        }
+        &[aria-checked='true']::after {
+          transform: translateX(6px);
+        }
       }
     }
     & details {
@@ -1214,7 +1313,6 @@
     animation: lr-toast-enter 210ms cubic-bezier(0.22, 1, 0.36, 1);
     & > svg {
       margin-right: 5px;
-      stroke-width: 2.4;
     }
     gap: 3px;
     align-items: center;
@@ -1231,7 +1329,7 @@
     }
     & button {
       flex: none;
-      font-weight: 600;
+      font-weight: 500;
       &:hover:not(:disabled),
       &:focus-visible {
         background: color-mix(in srgb, var(--panel) 18%, transparent);

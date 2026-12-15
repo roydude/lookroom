@@ -2,6 +2,7 @@ import type {
   AddVariant,
   CommandResponse,
   AgentStatus,
+  AgentSettings,
   FocusCapabilities,
   SubjectOptions,
   HistoryItem,
@@ -22,6 +23,7 @@ type StateResult = Promise<StudioState>;
 export interface StudioAdapter {
   readonly stripsMetadata?: boolean;
   agentStatus?(): Promise<AgentStatus>;
+  saveAgentSettings?(settings: AgentSettings): Promise<AgentStatus>;
   runCommand?(input: CommandRequest): Promise<CommandResponse>;
   loadShortcuts?(): Promise<ShortcutDictionary>;
   updateShortcuts?(input: ShortcutUpdate): Promise<ShortcutDictionary>;
@@ -73,6 +75,7 @@ export function createLocalStudioAdapter(base = ''): StudioAdapter {
     loadState,
     loadHistory: async () => (await json('history')).items,
     agentStatus: () => json('agent/status'),
+    saveAgentSettings: (settings) => json('agent/settings', settings, 'PUT'),
     runCommand: (input) => json('agent/command', input),
     loadShortcuts: () => json('shortcuts'),
     updateShortcuts: (input) =>

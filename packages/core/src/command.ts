@@ -1,13 +1,14 @@
 import { z } from 'zod';
 import { createDefaultRecipe, mergeRecipe, type Recipe, type RecipePatch, recipeSchema } from './recipe.js';
 
+export const agentProviders = ['codex', 'antigravity', 'claude'] as const;
 export const commandRequestSchema = z.strictObject({
   prompt: z.string().trim().min(1).max(2000),
   locale: z.enum(['ko', 'en']).default('ko'),
   photoId: z.string().nullable().optional(),
   activeVariantId: z.string().nullable().optional(),
   forceAi: z.boolean().optional(),
-  provider: z.enum(['auto', 'codex', 'claude', 'smart']).optional(),
+  provider: z.enum(['auto', ...agentProviders, 'smart']).optional(),
 });
 export type CommandRequest = z.infer<typeof commandRequestSchema>;
 export const uiActionSchema = z.discriminatedUnion('type', [

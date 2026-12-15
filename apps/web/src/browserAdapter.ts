@@ -306,7 +306,10 @@ export class BrowserStudioAdapter implements StudioAdapter {
           engine = 'smart-fallback';
         }
       }
-      result ??= smartCommand(request, catalog, photo?.analysis, recipe);
+      if (!result) {
+        const local = smartCommand(request, catalog, photo?.analysis, recipe);
+        result = photo ? resolveFocusTarget(local, photo.id) : local;
+      }
     }
     if (this.state.revision !== before.revision) throw Error('Stale command revision');
     plan ??= planFor(result);

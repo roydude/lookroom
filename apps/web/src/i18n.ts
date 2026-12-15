@@ -10,7 +10,7 @@ const en = {
   key: 'API key',
   privacy:
     'AI commands send your prompt, a 512px preview, image statistics and current adjustments to this provider. Instant commands and original photos stay on this device. Your key is saved in this browser.',
-  fallback: 'Could not use the API. Created four local variants instead.',
+  fallback: 'The AI service was unavailable. Adjustments were made on this device.',
   save: 'Save current look',
   name: 'Recipe name',
   remove: 'Remove',
@@ -36,7 +36,7 @@ const ko: typeof en = {
   key: 'API 키',
   privacy:
     'AI에 명령을 보낼 때 요청 문구와 512px 미리보기, 사진 분석 결과, 보정값을 함께 보내요. 즉시 실행 명령과 원본 사진은 기기에 남아요. API 키는 이 브라우저에 저장해요.',
-  fallback: 'API를 사용할 수 없어 로컬에서 보정안 4개를 만들었어요.',
+  fallback: 'AI를 사용할 수 없어 기기에서 보정했어요.',
   save: '현재 보정 저장',
   name: '레시피 이름',
   remove: '삭제',

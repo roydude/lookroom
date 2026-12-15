@@ -54,7 +54,7 @@
   background: var(--shade);
   color: var(--ink);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .lr .web-drawer button.lr-primary {
   padding: 10px;
@@ -74,7 +74,7 @@
   background: color-mix(in srgb, var(--panel) 92%, transparent);
   border: 2px dashed var(--focus);
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 500;
   text-align: center;
 }
 .lr .web-drop svg:not(.lr-curve) {

@@ -1,5 +1,5 @@
 import {
-  agentCommandResultSchema,
+  parseAgentCommand,
   agentInstructions,
   createDefaultRecipe,
   mergeRecipe,
@@ -32,14 +32,16 @@ export function parseSuggestions(raw: string, base: Recipe[]) {
     typeof json.diagnosis !== 'string' ||
     !json.diagnosis.trim() ||
     !Array.isArray(json.recipes) ||
-    json.recipes.length !== 4
+    base.length < 1 ||
+    base.length > 4 ||
+    json.recipes.length !== base.length
   )
     throw Error('Invalid response');
   const recipes = base.map((r, i) => {
     const patch = adjustment.parse(json.recipes[i]);
     return mergeRecipe(r, { ...patch, nameEn: patch.name });
   });
-  if (new Set(recipes.map((r) => JSON.stringify([r.light, r.color]))).size !== 4)
+  if (new Set(recipes.map((r) => JSON.stringify([r.light, r.color]))).size !== base.length)
     throw Error('Duplicate adjustments');
   return { diagnosis: json.diagnosis as string, recipes };
 }
@@ -128,7 +130,9 @@ export async function generate(
       JSON.stringify(prompt) +
       '. Respond in ' +
       locale +
-      ' as JSON only. Return diagnosis (string) and recipes (array of exactly 4 distinct absolute edits, balanced, clean, warm film and crisp). Each edit must match this shape: ' +
+      ' as JSON only. Return diagnosis (string) and recipes (array of exactly ' +
+      local.recipes.length +
+      ' distinct absolute edits). Each edit must match this shape: ' +
       JSON.stringify({ name: 'title', light, color }) +
       '. Exposure in [-1.5,1.5], other controls in [-100,100]. RGB histogram: ' +
       JSON.stringify(a.histograms);
@@ -181,11 +185,8 @@ export async function generateCommand(
     agentInstructions + '\n' + JSON.stringify(context),
     await preview(await proxy()),
   );
-  const result = agentCommandResultSchema.parse(
-    JSON.parse(raw.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/g, '')),
-  );
+  const result = parseAgentCommand(JSON.parse(raw.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/g, '')), prompt);
   const sources = [result.recipePatch?.lut?.src, ...(result.createVariants ?? []).map((r) => r.lut.src)];
-  if (sources.some((src) => src && !context.lutPaths.includes(src)) || result.shortcutId !== undefined)
-    throw Error('Invalid command target');
+  if (sources.some((src) => src && !context.lutPaths.includes(src))) throw Error('Invalid command target');
   return result;
 }

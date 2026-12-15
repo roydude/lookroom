@@ -15,7 +15,7 @@
     background: var(--shade);
     color: var(--ink);
     font-size: 10px;
-    font-weight: 650;
+    font-weight: 500;
     line-height: 14px;
     box-shadow: 0 0 0 1px var(--panel);
   }
@@ -105,7 +105,7 @@
   & .lr-history-actor,
   & .lr-history-undone {
     flex: none;
-    font-weight: 600;
+    font-weight: 500;
     line-height: 18px;
     padding: 0 7px;
     border-radius: 9px;
@@ -124,7 +124,7 @@
   }
   & .lr-history-label {
     margin-top: 4px;
-    font-weight: 550;
+    font-weight: 500;
     overflow-wrap: anywhere;
     word-break: keep-all;
   }

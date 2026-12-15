@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createDefaultRecipe, mergeRecipe } from '@lookroom/core';
 import { i18n, summary, variantName } from '../src/i18n.js';
 import { mood, nudge, shortcut, splitKey } from '../src/controls.js';
+import { CommandDock } from '../src/Command.js';
 import { Slider } from '../src/Slider.js';
 import { FocusControls } from '../src/Focus.js';
 import { VariantMenu } from '../src/Compare.js';
@@ -393,4 +394,30 @@ it('keeps two mask keys separate in the render worker and sends no extra copies 
     ['depth-p', false],
   ]);
   renderer.dispose();
+});
+
+it('offers bilingual single-look and focus suggestions in the command bar', () => {
+  for (const locale of ['ko', 'en'] as const) {
+    const t = i18n[locale];
+    const render = (adapter: ReturnType<typeof createLocalStudioAdapter>) =>
+      renderToStaticMarkup(
+        createElement(CommandDock, {
+          adapter,
+          locale,
+          catalog: [],
+          grid: false,
+          close: vi.fn(),
+          submit: vi.fn(),
+        }),
+      );
+    const local = createLocalStudioAdapter();
+    const html = render(local);
+    expect(html).toContain(t.aiPriority);
+    expect(render({ ...local, saveAgentSettings: undefined })).not.toContain(t.aiPriority);
+    expect(html).toContain(t.brunch);
+    expect(html).toContain(t.focusExample);
+    expect(html).toContain(t.commandInput);
+    expect(html).not.toMatch(/4종|4 brunch looks/i);
+    expect(t.fallback).toContain(locale === 'ko' ? '기본 방식' : 'locally');
+  }
 });

@@ -8,7 +8,7 @@ import sharp from 'sharp';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
 import {
-  agentCommandResultSchema,
+  parseAgentCommand,
   agentInstructions,
   commandRequestSchema,
   localCommand,
@@ -24,7 +24,7 @@ import {
 } from '@lookroom/core';
 import { decodeImageFile } from '@lookroom/engine';
 import { hasNativeAppleVision } from './vision.js';
-import { agentPreview, createAgentBridge } from './agent.js';
+import { agentPreview, createAgentBridge, readAgentSettings, saveAgentSettings } from './agent.js';
 import { maskByteLimit, nativeMaskFor, readMaskPng, writeMaskPng } from './masks.js';
 import {
   commandHistory,
@@ -186,7 +186,8 @@ export async function createStudioServer(options: StudioOptions = {}) {
       const local = localCommand(request, catalog, dictionary, recipe);
       if (local) return prepare('local', local);
       const provider = request.provider ?? 'auto';
-      if (provider !== 'smart' && (await bridge.status()).available) {
+      const settings = provider === 'smart' ? undefined : await readAgentSettings(root);
+      if (provider !== 'smart' && (await bridge.status(settings)).available) {
         try {
           // Only the downsized, metadata-stripped preview goes to the connected CLI.
           const [image, capabilities] = await Promise.all([
@@ -213,16 +214,26 @@ export async function createStudioServer(options: StudioOptions = {}) {
             provider,
             agentInstructions + '\n' + JSON.stringify(context),
             image,
+            (value) => {
+              const result = parseAgentCommand(value, request.prompt);
+              const sources = [
+                result.recipePatch?.lut?.src,
+                ...(result.createVariants ?? []).map((r) => r.lut.src),
+              ];
+              if (
+                sources.some((src) => src && !catalog.some((item) => item.kind === 'lut' && item.src === src))
+              )
+                throw Error('Unknown LUT');
+              if (
+                result.applyPreset &&
+                !catalog.some((item) => item.kind === 'preset' && item.id === result.applyPreset)
+              )
+                throw Error('Unknown preset');
+              return result;
+            },
+            settings,
           );
-          const result = agentCommandResultSchema.parse(remote.result);
-          if (result.shortcutId !== undefined) throw Error('Unexpected shortcut');
-          const sources = [
-            result.recipePatch?.lut?.src,
-            ...(result.createVariants ?? []).map((r) => r.lut.src),
-          ];
-          if (sources.some((src) => src && !catalog.some((item) => item.kind === 'lut' && item.src === src)))
-            throw Error('Unknown LUT');
-          return await prepare(remote.engine, result);
+          return await prepare(remote.engine, remote.result);
         } catch {
           // A malformed or unavailable CLI must never commit a partial edit.
         }
@@ -441,7 +452,7 @@ export async function createStudioServer(options: StudioOptions = {}) {
       if (method === 'GET') {
         if (path === '/api/history') return json({ items: await appliedHistory(root) });
         if (path === '/api/state') return json(await hydrate(root));
-        if (path === '/api/agent/status') return json(await bridge.status());
+        if (path === '/api/agent/status') return json(await bridge.status(await readAgentSettings(root)));
         if (path === '/api/shortcuts') return json(await readShortcuts(root));
         if (path === '/api/catalog') return json({ items: await items(root) });
         if (match) {
@@ -483,7 +494,9 @@ export async function createStudioServer(options: StudioOptions = {}) {
           return sendBody(mime[extname(file)] ?? 'application/octet-stream', await readFile(file));
         }
       }
-      if (method === 'POST' && path === '/api/agent/command') {
+      if (method === 'PUT' && path === '/api/agent/settings')
+        return json(await bridge.status(await saveAgentSettings(root, await body(req))));
+      if (method === 'POST' && (path === '/api/agent/command' || path === '/api/command')) {
         const result = await runCommand(await body(req));
         notify(result.state);
         return json(result);

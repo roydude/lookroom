@@ -124,8 +124,9 @@ export function useCommand({ adapter, state, run, notify, locale, apply, openExp
       <div className="lr-toast lr-command-toast" role="status">
         {applied && <Check aria-hidden />}
         <span title={receipt.response.summary}>
-          {applied && (local ? t.applied : t.appliedAi) + ': '}
-          {receipt.response.engine === 'smart-fallback' && 'Local Smart: '}
+          {receipt.response.fallback
+            ? (applied ? t.fallback : t.fallbackUnchanged) + ' '
+            : applied && (local ? t.applied : t.appliedAi) + ': '}
           {receipt.response.summary}
         </span>
         {applied && <button onClick={() => execute(receipt.prompt, receipt)}>{t.revert}</button>}

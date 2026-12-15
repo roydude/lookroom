@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, LoaderCircle, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, LoaderCircle, Plus, SlidersHorizontal, Sparkles, Trash2, X } from 'lucide-react';
 import {
+  agentProviders,
   createDefaultRecipe,
   mergeRecipe,
   isShortcutPhrase,
@@ -13,9 +14,81 @@ import {
   type ShortcutUpdate,
   type UiAction,
 } from '@lookroom/core';
-import type { AgentStatus, CatalogEntry } from '@lookroom/cli/contract';
+import type { AgentSettings, AgentStatus, CatalogEntry } from '@lookroom/cli/contract';
 import type { StudioAdapter } from './adapter.js';
 import { i18n, type Labels, type Locale } from './i18n.js';
+
+const providerNames = { codex: 'Codex', antigravity: 'Antigravity', claude: 'Claude', smart: 'Local Smart' };
+
+function AgentPriority({
+  status: { order, disabled, installed },
+  busy,
+  save,
+  t,
+}: {
+  status: AgentStatus;
+  busy: boolean;
+  save(settings: AgentSettings): void;
+  t: Labels;
+}) {
+  function move(index: number, offset: number) {
+    const next = [...order];
+    next.splice(index + offset, 0, ...next.splice(index, 1));
+    save({ order: next, disabled });
+  }
+  return (
+    <section className="lr-priority" aria-label={t.aiPriority}>
+      <div className="lr-row">
+        <small>{t.priorityHint}</small>
+        <button disabled={busy} onClick={() => save({ order: [...agentProviders], disabled: [] })}>
+          {t.resetPriority}
+        </button>
+      </div>
+      {order.map((provider, index) => {
+        const name = providerNames[provider];
+        const ready = installed.includes(provider);
+        const enabled = !disabled.includes(provider);
+        return (
+          <div className="lr-provider-row" key={provider}>
+            <span className="lr-rank">{index + 1}</span>
+            <span>{name}</span>
+            <span className="lr-install" data-ready={ready}>
+              {ready ? t.installed : t.notInstalled}
+            </span>
+            <button
+              aria-label={name + ' ' + t.moveUp}
+              data-tooltip={t.moveUp}
+              disabled={busy || index === 0}
+              onClick={() => move(index, -1)}
+            >
+              <ArrowUp />
+            </button>
+            <button
+              aria-label={name + ' ' + t.moveDown}
+              data-tooltip={t.moveDown}
+              disabled={busy || index === order.length - 1}
+              onClick={() => move(index, 1)}
+            >
+              <ArrowDown />
+            </button>
+            <button
+              role="switch"
+              aria-label={t.useProvider.replace('{name}', name)}
+              aria-checked={enabled}
+              disabled={busy}
+              onClick={() =>
+                save({
+                  order,
+                  disabled: enabled ? [...disabled, provider] : disabled.filter((p) => p !== provider),
+                })
+              }
+            />
+          </div>
+        );
+      })}
+    </section>
+  );
+}
 
 function actionLabel(action: UiAction, t: Labels) {
   switch (action.type) {
@@ -41,7 +114,10 @@ function shortcutChips(item: CommandShortcut, locale: Locale) {
   const t = i18n[locale];
   const actions = item.uiActions?.map((a) => actionLabel(a, t)) ?? [];
   if (item.exportPrefill && !actions.includes(t.export)) actions.push(t.export);
-  if (item.createVariants) actions.push(t.looks.replace('{n}', String(item.createVariants.length)));
+  if (item.createVariants) {
+    const count = item.createVariants.length;
+    actions.push(locale === 'en' && count === 1 ? '1 look' : t.looks.replace('{n}', String(count)));
+  }
   if (item.applyPreset) actions.push(t.presets);
   if (item.syncTone !== undefined) actions.push(t.sync);
   if (item.recipePatch) {
@@ -76,7 +152,9 @@ export function CommandDock({
 }: CommandProps) {
   const dock = useRef<HTMLDivElement>(null);
   const [prompt, setPrompt] = useState('');
-  const [agent, setAgent] = useState<AgentStatus['active']>();
+  const [status, setStatus] = useState<AgentStatus>();
+  const [priorityOpen, setPriorityOpen] = useState(false);
+  const agent = status?.active;
   const [dictionary, setDictionary] = useState<ShortcutDictionary>({ shortcuts: [], usage: [] });
   const [saving, save] = useState(false);
   const [phrase, setPhrase] = useState('');
@@ -90,10 +168,11 @@ export function CommandDock({
   const suggestions = [
     ...new Set([
       ...shortcuts.slice(0, 2).map((s) => s.phrase),
+      t.brunch,
+      t.focusExample,
       t.lessYellow,
       grid ? t.split : t.grid,
       recipe ? t.moreLight : t.whiteCafe,
-      t.brunch,
     ]),
   ];
 
@@ -124,10 +203,12 @@ export function CommandDock({
     let live = true;
     adapter
       .agentStatus?.()
-      .then(({ active }) => {
-        if (live) setAgent(active);
+      .then((next) => {
+        if (live) setStatus(next);
       })
-      .catch(() => {}); // Prediction works even without a provider status.
+      .catch(() => {
+        if (live && adapter.saveAgentSettings) setError(t.failed);
+      });
     if (adapter.loadShortcuts) {
       adapter
         .loadShortcuts()
@@ -147,6 +228,19 @@ export function CommandDock({
       live = false;
     };
   }, [adapter]);
+
+  async function savePriority(settings: AgentSettings) {
+    if (!adapter.saveAgentSettings || busy) return;
+    wait(true);
+    setError('');
+    try {
+      setStatus(await adapter.saveAgentSettings(settings));
+    } catch {
+      setError(t.failed);
+    } finally {
+      wait(false);
+    }
+  }
 
   async function update(change: ShortcutUpdate) {
     if (!adapter.updateShortcuts || busy) return;
@@ -202,11 +296,7 @@ export function CommandDock({
             prompt.trim() && (
               <span className="lr-route" data-instant={matched} role="status">
                 <span>{matched ? t.instant : t.agent}</span>
-                {!matched && agent && (
-                  <span className="lr-provider">
-                    {{ codex: 'Codex', claude: 'Claude', smart: 'Local Smart' }[agent]}
-                  </span>
-                )}
+                {!matched && agent && <span className="lr-provider">{providerNames[agent]}</span>}
               </span>
             )
           )}
@@ -222,14 +312,30 @@ export function CommandDock({
         </form>
         {!pending && (
           <>
-            {(agent === 'codex' || agent === 'claude') && !matched && <small>{t.previewNotice}</small>}
-            <div className="lr-wrap">
-              {suggestions.map((text) => (
-                <button key={text} data-tooltip={text} disabled={busy} onClick={() => run(text)}>
-                  <span>{text}</span>
+            {agent && agent !== 'smart' && !matched && <small>{t.previewNotice}</small>}
+            <div className="lr-suggestions">
+              <div className="lr-wrap">
+                {suggestions.map((text) => (
+                  <button key={text} data-tooltip={text} disabled={busy} onClick={() => run(text)}>
+                    <span>{text}</span>
+                  </button>
+                ))}
+              </div>
+              {adapter.saveAgentSettings && (
+                <button
+                  aria-label={t.aiPriority}
+                  data-tooltip={t.aiPriority}
+                  aria-expanded={priorityOpen}
+                  disabled={!status}
+                  onClick={() => setPriorityOpen(!priorityOpen)}
+                >
+                  <SlidersHorizontal />
                 </button>
-              ))}
+              )}
             </div>
+            {adapter.saveAgentSettings && priorityOpen && status && (
+              <AgentPriority status={status} busy={busy} save={savePriority} t={t} />
+            )}
             {adapter.updateShortcuts && (
               <>
                 {candidate && (
