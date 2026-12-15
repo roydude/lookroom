@@ -210,7 +210,9 @@ it('reopens persisted assets, variants, LUTs and signatures using IndexedDB', as
   expect(await (await reopened.loadProxy('cafe')).text()).toBe('cafe');
   expect(reopened.myRecipes).toEqual(adapter.myRecipes);
   const xmp = await adapter.saveRecipe('xmp', presets[0].recipe);
-  expect((await adapter.importRecipe('xmp', xmp, 'test')).light.exposure).toBeCloseTo(0.2);
+  expect((await adapter.importRecipe('xmp', xmp, 'test')).light.exposure).toBeCloseTo(
+    presets[0].recipe.light.exposure,
+  );
 });
 it('maintains locale key parity', () =>
   expect(Object.keys(labels.ko).sort()).toEqual(Object.keys(labels.en).sort()));
@@ -774,8 +776,9 @@ it('keeps natural focus edits on the active Web look, including offline BYOK fal
   expect(focused.state.variants[0].recipe.effects.focus).toMatchObject({
     mode: 'subject',
     center: [0.5, 0.5],
-    amount: 32,
-    bokeh: 25,
+    amount: 26,
+    bokeh: 22,
+    focalRange: 36,
     maskRef: 'depth-cafe',
   });
   adapter.commandSettings = { model: 'gpt-4o-mini', key: 'test' };

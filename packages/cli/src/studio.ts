@@ -8,6 +8,7 @@ import sharp from 'sharp';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
 import {
+  createDefaultRecipe,
   parseAgentCommand,
   agentInstructions,
   commandRequestSchema,
@@ -20,12 +21,15 @@ import {
   validateRecipe,
   type AgentCommandResult,
   type RecipePatch,
+  type Recipe,
   type ShortcutDictionary,
 } from '@lookroom/core';
 import { decodeImageFile } from '@lookroom/engine';
+import { matchReferences } from '@lookroom/registry';
+import { critiqueGrade, critiquePreview } from './critique.js';
 import { hasNativeAppleVision } from './vision.js';
 import { agentPreview, createAgentBridge, readAgentSettings, saveAgentSettings } from './agent.js';
-import { maskByteLimit, nativeMaskFor, readMaskPng, writeMaskPng } from './masks.js';
+import { focusMapsFor, maskByteLimit, nativeMaskFor, readMaskPng, writeMaskPng } from './masks.js';
 import {
   commandHistory,
   commandResponse,
@@ -33,7 +37,7 @@ import {
   recipeForPhoto,
   resolveFocusTarget,
 } from './contract.js';
-import { analyze, batch, convert, cubeText, exportSchema, items, synced } from './media.js';
+import { analyze, batch, convert, cubeText, exportSchema, items, lutFor, synced } from './media.js';
 import {
   applyEdits,
   appliedHistory,
@@ -56,6 +60,19 @@ import {
   discover,
 } from './workspace.js';
 import type { ClientMessage, ServerMessage, StudioState } from './contract.js';
+function reviewedPatch(patch: RecipePatch, checked: Recipe): RecipePatch {
+  function pick(shape: unknown, value: unknown): unknown {
+    if (!shape || typeof shape !== 'object' || Array.isArray(shape)) return value;
+    return Object.fromEntries(
+      Object.entries(shape).map(([key, field]) => [
+        key,
+        pick(field, (value as Record<string, unknown>)[key]),
+      ]),
+    );
+  }
+  return pick(patch, checked) as RecipePatch;
+}
+
 const coordinate = z.number().min(0).max(1);
 const subjectOptionsSchema = z.strictObject({
   center: z.tuple([coordinate, coordinate]).optional(),
@@ -154,7 +171,8 @@ export async function createStudioServer(options: StudioOptions = {}) {
     const photo = before.photos.find((p) => p.id === before.activePhotoId);
     const recipe = photo && current(before, photo);
     const analysis = photo?.analysis;
-    async function prepare(engine: string, result: AgentCommandResult) {
+    const matchedReferences = matchReferences(request.prompt, analysis, 2);
+    async function prepare(engine: string, result: AgentCommandResult, previewPath?: string) {
       const target = result.focusTarget;
       const focus = result.recipePatch?.effects?.focus;
       // A strength or inversion edit must retain the exact previously selected matte.
@@ -173,6 +191,47 @@ export async function createStudioServer(options: StudioOptions = {}) {
       } else if (target) {
         if (!photo) throw Error('No photo selected');
         result = resolveFocusTarget(result, photo.id);
+      }
+      const resolved = result.recipePatch?.effects?.focus;
+      if (photo && resolved?.maskRef?.startsWith('vision-')) {
+        const ref = 'depth-' + photo.id;
+        resolved.depthRef = (await readMaskPng(root, ref)) ? ref : null;
+      }
+      if (
+        photo &&
+        recipe &&
+        engine !== 'local' &&
+        (result.recipePatch || result.createVariants || result.applyPreset)
+      ) {
+        const preview = await critiquePreview(previewPath ?? (await agentPreview(root, photo.path)));
+        const photoId = photo.id;
+        async function review(input: Recipe, base = createDefaultRecipe()) {
+          const candidate = recipeForPhoto(input, photoId);
+          const maps = await focusMapsFor(root, candidate, photo);
+          if (maps.depthMap) candidate.effects.focus.depthRef = 'depth-' + photoId;
+          const lut = await lutFor(root, candidate);
+          return critiqueGrade(
+            preview,
+            candidate,
+            request.prompt,
+            matchedReferences[0].guardrails,
+            { ...maps, lut },
+            base,
+          ).recipe;
+        }
+        if (result.createVariants) {
+          const checked = [];
+          for (const look of result.createVariants) checked.push(await review(look));
+          result.createVariants = checked;
+        } else {
+          const preset = catalog.find((p) => p.kind === 'preset' && p.id === result.applyPreset);
+          const base = preset?.kind === 'preset' ? preset.recipe : recipe;
+          const patch = result.recipePatch ?? {};
+          const checked = await review(mergeRecipe(base, patch), base);
+          // Keep learned shortcuts sparse. Unrelated user settings must never
+          // be copied from this photo when replaying an accepted command.
+          if (result.recipePatch) result.recipePatch = reviewedPatch(patch, checked);
+        }
       }
       const plan = planCommand(
         before,
@@ -197,6 +256,7 @@ export async function createStudioServer(options: StudioOptions = {}) {
           ]);
           const context = {
             focusCapabilities: capabilities,
+            matchedReferences,
             prompt: request.prompt,
             locale: request.locale,
             analysis: analysis && {
@@ -234,7 +294,7 @@ export async function createStudioServer(options: StudioOptions = {}) {
             },
             settings,
           );
-          return await prepare(remote.engine, remote.result);
+          return await prepare(remote.engine, remote.result, image);
         } catch {
           // A malformed or unavailable CLI must never commit a partial edit.
         }

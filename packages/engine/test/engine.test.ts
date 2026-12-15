@@ -246,8 +246,8 @@ it('grows a point highlight from a gentle portrait blur to a wide optical disc',
   expect(portrait).toBeGreaterThan(gentle);
   expect(portrait).toBeLessThan(9);
   expect(strong).toBeGreaterThan(portrait);
-  expect(strong).toBeGreaterThan(20);
-  expect(strong).toBeLessThan(24);
+  expect(strong).toBeGreaterThan(14);
+  expect(strong).toBeLessThan(16);
 });
 
 it('maps a smaller source mask through crop and straighten, including a feathered boundary', () => {
@@ -259,8 +259,8 @@ it('maps a smaller source mask through crop and straighten, including a feathere
   const run = (r: typeof base) => renderRgba8(data, width, height, r, { subjectMask }).data;
   const hard = run(mergeRecipe(focus, { effects: { focus: { feather: 0 } } })),
     soft = run(focus);
-  expect(soft[86 * 4]).toBeGreaterThan(hard[86 * 4]);
-  expect(soft[86 * 4]).toBeLessThan(soft[4 * 4]);
+  expect(soft[82 * 4]).toBeGreaterThan(hard[82 * 4]);
+  expect(soft[82 * 4]).toBeLessThan(soft[4 * 4]);
   const right = mergeRecipe(base, { geometry: { straighten: 8, crop: { x: 0.8, w: 0.2 } } });
   const edited = mergeRecipe(right, { effects: focus.effects });
   expect(Buffer.from(run(edited)).equals(Buffer.from(run(right)))).toBe(true);
@@ -390,8 +390,8 @@ it('widens the optical disc with distance and leaves the selected range sharp', 
   expect(image[at(2)]).toBeLessThan(image[at(1)]);
   expect(image[at(2)]).toBeGreaterThan(image[at(3)]);
   expect(image[at(3)]).toBeGreaterThan(image[at(4)]);
-  expect(image[at(2, 16)]).toBe(0);
-  expect(image[at(4, 16)]).toBeGreaterThan(0.005);
+  expect(image[at(2, 10)]).toBe(0);
+  expect(image[at(4, 10)]).toBeGreaterThan(0.005);
 });
 
 it('forms a circular disc and intensifies bright points in linear light without shifting flat colors', () => {
@@ -410,10 +410,10 @@ it('forms a circular disc and intensifies bright points in linear light without 
     ).rgba;
   const plain = run(0),
     boost = run(100);
-  expect(plain[pixel(8, 0)]).toBeGreaterThan(0.005);
-  expect(plain[pixel(0, 8)]).toBe(plain[pixel(8, 0)]);
-  expect(plain[pixel(8, 8)]).toBeLessThan(plain[pixel(8, 0)] * 0.25);
-  expect(boost[pixel(7, 0)]).toBeGreaterThan(plain[pixel(7, 0)]);
+  expect(plain[pixel(6, 0)]).toBeGreaterThan(0.005);
+  expect(plain[pixel(0, 6)]).toBe(plain[pixel(6, 0)]);
+  expect(plain[pixel(6, 6)]).toBeLessThan(plain[pixel(6, 0)] * 0.25);
+  expect(boost[pixel(5, 0)]).toBeGreaterThan(plain[pixel(5, 0)]);
   data.fill(0.93);
   expect(run(100).every((x) => Math.abs(x - 0.93) < 1e-5)).toBe(true);
 });
@@ -427,4 +427,95 @@ it('does not invent a circular blur or tint before a referenced map is available
     expect(focusBlurMap(80, 48, recipe).some(Boolean)).toBe(false);
     expect(Buffer.from(renderRgba8(data, 80, 48, recipe).data).equals(Buffer.from(data))).toBe(true);
   }
+});
+
+it('pulls golden highlights and opens brown wood without losing linear chromaticity', () => {
+  for (const [rgb, light] of [
+    [[0.97, 0.74, 0.24], { highlights: -35 }],
+    [[0.34, 0.21, 0.11], { shadows: 25 }],
+  ] as const) {
+    const input = Float32Array.of(...rgb, 1);
+    const out = apply(input, 1, 1, mergeRecipe(base, { light })).rgba;
+    if ('highlights' in light) expect(out[0]).toBeLessThan(input[0]);
+    else expect(out[0]).toBeGreaterThan(input[0]);
+    expect(out[2]).toBeGreaterThan(0.08);
+    for (const c of [1, 2])
+      expect(srgbToLinear(out[c]) / srgbToLinear(out[0])).toBeCloseTo(
+        srgbToLinear(input[c]) / srgbToLinear(input[0]),
+        6,
+      );
+  }
+  const blacks = Uint8Array.of(0, 0, 0, 255, 30, 18, 8, 255);
+  expect([...renderRgba8(blacks, 2, 1, mergeRecipe(base, { light: { shadows: 100 } })).data]).toEqual([
+    ...blacks,
+  ]);
+});
+
+it('uses perceptual channel curves and compresses saturation on already vivid orange', () => {
+  const input = Float32Array.of(0.5, 0.3, 0.1, 1);
+  const curve = mergeRecipe(base, {
+    curves: {
+      red: [
+        [0, 0],
+        [0.5, 0.62],
+        [1, 1],
+      ],
+    },
+  });
+  expect(apply(input, 1, 1, curve).rgba[0]).toBeCloseTo(0.62, 6);
+  const orange = Float32Array.of(0.96, 0.5, 0.04, 1);
+  const mixed = apply(
+    orange,
+    1,
+    1,
+    mergeRecipe(base, { hsl: { orange: { s: 60 } }, color: { vibrance: 70 } }),
+  ).rgba;
+  expect(mixed[2]).toBeGreaterThan(0.01);
+  expect(mixed[0]).toBeLessThan(1);
+  expect(mixed[1]).toBeCloseTo(0.5, 2);
+});
+
+it('keeps a high-contrast sky and ridge free of clarity rings', () => {
+  const width = 400;
+  const input = Uint8Array.from(
+    { length: 4 * width * 10 },
+    (_, i) => ((i >> 2) % width < 200 ? [43, 53, 37, 255] : [194, 225, 250, 255])[i % 4],
+  );
+  const out = renderRgba8(input, width, 10, mergeRecipe(base, { detail: { clarity: 15 } })).data;
+  expect(out.every((v, i) => Math.abs(v - input[i]) <= 2)).toBe(true);
+});
+
+it('locks the median depth inside a crisp subject and graduates adjacent, middle and far planes', () => {
+  const width = 400,
+    height = 20;
+  const mask = {
+    width,
+    height,
+    data: Uint8Array.from({ length: width * height }, (_, p) => (p % width < 80 ? 255 : 0)),
+  };
+  const depth = {
+    width,
+    height,
+    data: Uint8Array.from(mask.data, (_, p) => {
+      const x = p % width;
+      return x < 10 ? 0 : x < 120 ? 160 : x < 200 ? 80 : x < 300 ? 0 : 255;
+    }),
+  };
+  const recipe = mergeRecipe(base, {
+    effects: { focus: { mode: 'subject', amount: 80, maskRef: 'vision-a-b', depthRef: 'depth-a' } },
+  });
+  const field = focusBlurMap(width, height, recipe, mask, depth);
+  expect(field[5]).toBe(0);
+  expect(field[90]).toBe(0);
+  expect(field[170]).toBeGreaterThan(0);
+  expect(field[170]).toBeLessThan(field[220]);
+  expect(field[220]).toBe(1);
+  expect(field[340]).toBeGreaterThan(0);
+  const input = checkerboard(width, height);
+  for (let p = 0; p < width * height; p++) input[4 * p + (p % width < 300 ? 0 : 2)] = 0;
+  const rendered = renderRgba8(input, width, height, recipe, { subjectMask: mask, depthMap: depth }).data;
+  expect([...rendered.slice(0, 4 * 120)]).toEqual([...input.slice(0, 4 * 120)]);
+  expect(rendered[4 * 299]).toBe(0);
+  expect(rendered[4 * 300 + 2]).toBe(0);
+  expect(rendered[4 * 220 + 2]).toBeGreaterThan(50);
 });

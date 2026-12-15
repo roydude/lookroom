@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { z } from 'zod';
 import { mergeRecipe, type Analysis } from '@lookroom/core';
-import { presets } from '@lookroom/registry';
+import { presets, type PhotographicReference } from '@lookroom/registry';
 type Execute = (args: string[], cwd: string) => Promise<Record<string, unknown>>;
 const peer = '@lookroom/cli';
 const run: Execute = async (args, cwd) => (await import(peer)).execute(args, cwd);
@@ -16,13 +16,17 @@ const recipe = z
   .union([z.string().min(1), z.record(z.string(), z.unknown())])
   .describe('Path or complete Lookroom recipe JSON');
 const tools = {
-  analyze_photo: z.object({ image, locale }),
+  analyze_photo: z.object({ image, locale, query: z.string().optional() }),
   search_presets: z.object({
     query: z.string().optional(),
     category: z.string().optional(),
     kind: z.enum(['lut', 'preset']).optional(),
   }),
-  generate_variants: z.object({ image, presetIds: z.array(z.string()).min(3).max(6).optional() }),
+  generate_variants: z.object({
+    image,
+    query: z.string().optional(),
+    presetIds: z.array(z.string()).min(3).max(6).optional(),
+  }),
   render_compare_sheet: z.object({
     image,
     variants: z.union([z.string(), z.array(z.record(z.string(), z.unknown())).min(3).max(6)]),
@@ -49,7 +53,8 @@ const tools = {
   }),
 };
 const descriptions: Record<keyof typeof tools, string> = {
-  analyze_photo: 'Analyze luminance, clipping, color and EXIF. Returns starter adjustments and preset IDs.',
+  analyze_photo:
+    'Analyze luminance, clipping, color and EXIF. Returns starter adjustments, matched photographic references and preset IDs. Supply query for a scene or mood.',
   search_presets: 'Search built-in and local recipes and LUTs in Korean or English.',
   generate_variants:
     'Adapt 3–6 built-in presets to a photo. Pass the returned variants to render_compare_sheet.',
@@ -82,7 +87,7 @@ export function createMcpServer(cwd = process.cwd(), execute: Execute = run) {
           switch (name) {
             case 'analyze_photo': {
               const a = tools[name].parse(input);
-              return cli('analyze', path(a.image), ...flag('locale', a.locale));
+              return cli('analyze', path(a.image), ...flag('locale', a.locale), ...flag('query', a.query));
             }
             case 'search_presets': {
               const a = tools[name].parse(input);
@@ -95,17 +100,22 @@ export function createMcpServer(cwd = process.cwd(), execute: Execute = run) {
             }
             case 'generate_variants': {
               const a = tools[name].parse(input);
-              const result = await cli('analyze', path(a.image));
-              const [photo] = result.photos as (Analysis & { recommendedPresets: string[] })[];
+              const result = await cli('analyze', path(a.image), ...flag('query', a.query));
+              const [photo] = result.photos as (Analysis & {
+                recommendedPresets: string[];
+                matchedReferences: PhotographicReference[];
+              })[];
               const ids =
                 a.presetIds ??
                 [...new Set([...photo.recommendedPresets, ...presets.map((p) => p.id)])].slice(0, 4);
               return {
+                matchedReferences: photo.matchedReferences,
                 variants: ids.map((id) => {
                   const p = presets.find((p) => p.id === id);
                   if (!p) throw Error('Unknown preset ' + id);
-                  const delta = photo.starterDelta;
-                  return mergeRecipe(p.recipe, delta);
+                  const reference = photo.matchedReferences.find((ref) => ref.presetId === id);
+                  const starter = mergeRecipe(p.recipe, photo.starterDelta);
+                  return reference ? mergeRecipe(starter, reference.referenceRecipe) : starter;
                 }),
               };
             }

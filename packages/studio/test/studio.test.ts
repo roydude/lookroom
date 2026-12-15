@@ -322,6 +322,7 @@ it('offers five focus modes, localized consent, and both optical controls in Eas
             state: { status: 'needs-download' },
             download: vi.fn(),
             locating: false,
+            depthRef: 'depth-p',
             target: vi.fn(),
           },
         }),
@@ -386,6 +387,7 @@ it('keeps two mask keys separate in the render worker and sends no extra copies 
   finish();
   finish();
   const jobs = worker.postMessage.mock.calls.map(([j]) => j);
+  expect(jobs.find((j) => j.recipe?.effects.focus.mode === 'subject').depthRef).toBe('depth-p');
   expect(jobs.filter((j) => j.ref).map((j) => j.ref)).toEqual(['vision-p-abc', 'depth-p']);
   expect(jobs.filter((j) => j.recipe).map((j) => [j.recipe.effects.focus.maskRef, j.overlay])).toEqual([
     ['vision-p-abc', true],

@@ -29,6 +29,8 @@ export function useFocusMasks(
   const focus = recipe.effects.focus;
   const activeRef = focus.mode === 'depth' || focus.mode === 'subject' ? focus.maskRef : null;
   const depthRef = 'depth-' + photoId;
+  const native = activeRef?.startsWith('vision-');
+  const activeDepth = native || focus.depthRef ? depthRef : activeRef;
   const cache = useMemo(() => new Map<string, SubjectMask>(), [adapter, photoId]);
   useEffect(() => {
     capability.current = adapter
@@ -76,13 +78,25 @@ export function useFocusMasks(
         }
       }
     }
+    // Keep the selected instance on switching to Depth. A new depth tap
+    // deliberately releases the matte so users can rack focus elsewhere.
+    if (mode === 'depth' && focus.mode === 'subject' && native) maskRef = activeRef;
+    const dual =
+      maskRef?.startsWith('vision-') &&
+      (mode === 'depth' ||
+        (await adapter.loadSubjectMask?.(depthRef).catch(() => null)) ||
+        (await packInstalled().catch(() => false)));
     if (generation.current !== token) return;
     setLocating(false);
     const base = latest.current.active?.recipe ?? original;
     const current = base.effects.focus;
-    const amount = mode === 'off' ? 0 : current.mode === mode ? current.amount : current.amount || 45;
+    const amount = mode === 'off' ? 0 : current.mode === mode ? current.amount : current.amount || 26;
     latest.current.edit(
-      mergeRecipe(base, { effects: { focus: { mode, center, amount, focusDepth: null, maskRef } } }),
+      mergeRecipe(base, {
+        effects: {
+          focus: { mode, center, amount, focusDepth: null, maskRef, depthRef: dual ? depthRef : null },
+        },
+      }),
     );
   }
 
@@ -92,8 +106,9 @@ export function useFocusMasks(
     [
       ...new Set(
         variants.flatMap(({ recipe }) => {
-          const { mode, maskRef } = recipe.effects.focus;
-          return (mode === 'subject' || mode === 'depth') && maskRef ? [maskRef] : [];
+          const { mode, maskRef, depthRef: secondary } = recipe.effects.focus;
+          if ((mode !== 'subject' && mode !== 'depth') || !maskRef) return [];
+          return secondary || maskRef.startsWith('vision-') ? [maskRef, depthRef] : [maskRef];
         }),
       ),
     ].sort(),
@@ -108,7 +123,7 @@ export function useFocusMasks(
     if (!photoId) return;
     async function load(ref: string, id: string) {
       const progress = (next: PackState) => {
-        if (!signal.aborted && ref === activeRef) setState(next);
+        if (!signal.aborted && ref === activeDepth) setState(next);
       };
       try {
         if (!cache.has(ref)) {
@@ -122,7 +137,10 @@ export function useFocusMasks(
           }
           if (!png) {
             const download = !(await packInstalled());
-            if (download && !consent.current) return progress({ status: 'needs-download' });
+            if (download && !consent.current) {
+              if (native && focus.mode === 'subject' && !focus.depthRef) return;
+              return progress({ status: 'needs-download' });
+            }
             signal.throwIfAborted();
             progress(download ? { status: 'downloading', percent: 0 } : { status: 'extracting' });
             png = await extractDepth(await adapter.loadProxy(id), download, progress, signal);
@@ -141,12 +159,12 @@ export function useFocusMasks(
     }
     for (const ref of keys) void load(ref, photoId);
     return () => controller.abort();
-  }, [adapter, photoId, refs, activeRef, cache, attempt]);
+  }, [adapter, photoId, refs, activeRef, activeDepth, focus.mode, focus.depthRef, cache, attempt]);
   function download() {
     if (state.status === 'needs-download') consent.current = true;
     retry((n) => n + 1);
   }
-  return { masks, state, download, locating, target };
+  return { masks, state, download, locating, target, depthRef };
 }
 
 export interface FocusProps {
@@ -179,7 +197,12 @@ export function FocusControls({
   const f = recipe.effects.focus;
   const { state, download, locating, target } = subject;
   const geometric = f.mode === 'radial' || f.mode === 'tilt';
-  const depth = f.mode === 'depth' || (f.mode === 'subject' && f.maskRef?.startsWith('depth-'));
+  const depth =
+    f.mode === 'depth' ||
+    (f.mode === 'subject' &&
+      (f.maskRef?.startsWith('depth-') ||
+        f.depthRef ||
+        (f.maskRef?.startsWith('vision-') && subject.masks.has(subject.depthRef))));
   function update(patch: Partial<Focus>) {
     edit(mergeRecipe(recipe, { effects: { focus: patch } }));
   }
@@ -231,11 +254,18 @@ export function FocusControls({
       {f.mode !== 'off' && (
         <>
           <Slider label={t.blurAmount} min={0} value={f.amount} onChange={(amount) => update({ amount })} />
+          {f.mode === 'subject' && f.maskRef?.startsWith('vision-') && !depth && state.status === 'idle' && (
+            <div className="lr-focus-actions">
+              <button onClick={() => update({ depthRef: subject.depthRef })}>
+                {locale === 'ko' ? '거리별 흐림 추가' : 'Add depth falloff'}
+              </button>
+            </div>
+          )}
           {depth && (
             <Slider
               label={t.focalRange}
               min={0}
-              reset={24}
+              reset={36}
               value={f.focalRange}
               onChange={(focalRange) => update({ focalRange })}
             />
@@ -243,7 +273,7 @@ export function FocusControls({
           <Slider
             label={t.bokeh}
             min={0}
-            reset={35}
+            reset={22}
             value={f.bokeh}
             onChange={(bokeh) => update({ bokeh })}
           />

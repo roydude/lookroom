@@ -10,7 +10,8 @@ Use the full object from `lookroom catalog --kind preset --json` or `analyze` �
 | light.contrast, whites, blacks | ±100 | ±40 |
 | color.temperature, tint, saturation, vibrance | ±100 | ±40 |
 | hsl.<channel>.h, s, l | ±100 | ±40 |
-| detail.texture, clarity, dehaze | ±100 | ±40 |
+| detail.texture, clarity, dehaze | ±100 | ±12, ±8, ±10 |
+| effects.focus.amount, bokeh, focalRange | 0–100 | 26, 22, 36 |
 | detail.sharpening | 0–150 | 0–40 |
 | colorGrading.<wheel>.hue, sat, lum | 0–360, 0–100, ±100 | 0–360, 0–15, ±15 |
 | effects.grain.amount, size, seed | 0–100, 0–100, uint32 | amount ≤40, keep seed stable |

@@ -8,6 +8,7 @@ import {
   decoded,
   encodeByte,
   linearToSrgb,
+  srgbToLinear,
   curveFn,
 } from './math.js';
 import { applyFocus, type SubjectMask } from './focus.js';
@@ -20,6 +21,7 @@ export { geometryMap } from './geometry.js';
 export { focusBlurMap, type SubjectMask } from './focus.js';
 export interface PipelineOptions {
   subjectMask?: SubjectMask;
+  depthMap?: SubjectMask;
   lut?: CubeLut;
 }
 export type ApplyOptions = PipelineOptions;
@@ -52,28 +54,59 @@ function recover(frame: Frame, r: Recipe, radius: number) {
     green = curveFn(r.curves.green),
     blue = curveFn(r.curves.blue);
   const base = highlights || shadows ? mask(frame, radius) : null;
-  if (!base && !whites && !blacks && !contrast && !master && !red && !green && !blue) return;
+  if (
+    !base &&
+    !whites &&
+    !blacks &&
+    !contrast &&
+    !master &&
+    !red &&
+    !green &&
+    !blue &&
+    !r.light.exposure &&
+    !r.color.temperature &&
+    !r.color.tint
+  )
+    return;
   for (let i = 0; i < a.length; i += 4) {
     const y = luma(a[i], a[i + 1], a[i + 2]);
-    let t = y;
+    const x = linearToSrgb(unit(y));
+    let t = x;
     if (base) {
-      const d = base[i >> 2] - y;
-      const guide = y + d / (1 + 400 * d * d);
+      const d = base[i >> 2] - x;
+      const guide = x + d / (1 + 400 * d * d);
       t +=
-        shadows * 0.003 * (1 - smooth(guide / 0.45)) * unit(10 * y) +
-        highlights * 0.004 * smooth((guide - 0.24) / 0.76);
+        shadows * 0.002 * smooth((y - 0.015) / 0.06) * (1 - smooth((guide - 0.24) / 0.42)) +
+        highlights * 0.0019 * smooth((guide - 0.46) / 0.54);
     }
-    if (whites) t += whites * 0.003 * smooth((t - 0.55) / 0.45);
-    if (blacks) t += blacks * 0.001 * (1 - smooth(t / 0.15));
-    if (contrast) {
-      const x = unit(t);
-      t += (contrast * 0.01 * x * (1 - x) * (x - 0.18)) / (0.18 + x);
-    }
+    t +=
+      whites * 0.0016 * smooth((x - 0.65) / 0.35) +
+      blacks * 0.0015 * (1 - smooth(x / 0.39)) +
+      contrast * 0.01 * x * (1 - x) * (x - 0.46);
     if (master) t = master(t);
-    const delta = t - y;
-    a[i] = red ? red(a[i] + delta) : a[i] + delta;
-    a[i + 1] = green ? green(a[i + 1] + delta) : a[i + 1] + delta;
-    a[i + 2] = blue ? blue(a[i + 2] + delta) : a[i + 2] + delta;
+    // Scale linear RGB together. Fade out the gain near the noise floor.
+    // An untouched luminance must remain exact. A transfer-function round
+    // trip can otherwise toggle highlight compression by a rounding bit.
+    const target = t === x ? unit(y) : srgbToLinear(unit(t));
+    const ratio = 1 + (target / Math.max(y, 1e-5) - 1) * smooth(y / 0.005);
+    const peak = ratio * Math.max(a[i], a[i + 1], a[i + 2]);
+    // Roll saturated peaks off together. Only very bright luminance can
+    // mix towards neutral, so a single hot red channel never washes out food.
+    let gain = ratio,
+      white = 0;
+    if (peak > 0.88 && (peak > 1 || highlights < 0 || ratio > 1 || r.light.exposure > 0)) {
+      const over = peak - 0.88;
+      const shoulder = 0.88 + over / Math.sqrt(1 + (over / 0.12) ** 2);
+      const neutral = smooth((target - 0.88) / 0.12);
+      gain *= (shoulder / peak) * (1 - neutral);
+      white = target * neutral;
+    }
+    const R = a[i] * gain + white,
+      G = a[i + 1] * gain + white,
+      B = a[i + 2] * gain + white;
+    a[i] = red ? srgbToLinear(red(linearToSrgb(unit(R)))) : R;
+    a[i + 1] = green ? srgbToLinear(green(linearToSrgb(unit(G)))) : G;
+    a[i + 2] = blue ? srgbToLinear(blue(linearToSrgb(unit(B)))) : B;
   }
 }
 function noise(x: number, y: number, seed: number) {
@@ -146,7 +179,7 @@ function processLinear(
     local(frame, recipe.detail.texture * 0.008, 2);
     selective(a, recipe, options.lut);
     local(frame, recipe.detail.sharpening * 0.01, 1);
-    applyFocus(frame, recipe.effects.focus, map, options.subjectMask);
+    applyFocus(frame, recipe.effects.focus, map, options.subjectMask, options.depthMap);
   }
   return { frame, original };
 }

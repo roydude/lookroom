@@ -43,9 +43,14 @@ it.each(['mcp', 'cli'])(
       }
       expect((await tool('analyze_photo', { image })).structuredContent).toHaveProperty('photos');
       expect((await tool('search_presets', { query: 'cafe' })).structuredContent).toHaveProperty('items');
-      const { variants } = (await tool('generate_variants', { image })).structuredContent as {
+      const { variants, matchedReferences } = (
+        await tool('generate_variants', { image, query: 'coastal landscape' })
+      ).structuredContent as {
         variants: unknown[];
+        matchedReferences: { id: string }[];
       };
+      expect(matchedReferences[0].id).toBe('coastal-editorial-landscape');
+      expect(variants[0]).toMatchObject({ id: 'travel-jeju-ocean', detail: { dehaze: 4 } });
       const sheet = await tool('render_compare_sheet', { image, variants });
       expect(sheet.content).toContainEqual(
         expect.objectContaining({

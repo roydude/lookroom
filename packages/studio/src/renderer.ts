@@ -8,6 +8,7 @@ export interface Frame {
   key: string;
   full: boolean;
   maskVersion?: number;
+  depthVersion?: number;
   overlay?: ImageData;
 }
 export type Frames = Map<string, Frame>;
@@ -26,7 +27,15 @@ export function createStudioRenderer(
     busy = true;
   const masks = new Map<string, { mask: SubjectMask; version: number }>();
   let version = 0;
-  type Task = { variant: Variant; key: string; full: boolean; maskVersion: number; overlay: boolean };
+  type Task = {
+    depthRef?: string | null;
+    variant: Variant;
+    key: string;
+    full: boolean;
+    maskVersion: number;
+    depthVersion: number;
+    overlay: boolean;
+  };
   let queue: Task[] = [],
     current: Task | undefined;
   let settle: ReturnType<typeof setTimeout>;
@@ -38,6 +47,7 @@ export function createStudioRenderer(
       if (
         old?.key === key &&
         old.maskVersion === current.maskVersion &&
+        old.depthVersion === current.depthVersion &&
         !!old.overlay === current.overlay &&
         (old.full || !full)
       )
@@ -48,7 +58,14 @@ export function createStudioRenderer(
       try {
         const cube =
           name && recipe.lut.intensity && !luts.has(name) ? await adapter.loadLut(name) : undefined;
-        if (!stopped) worker.postMessage({ recipe, edge: full ? 0 : 360, cube, overlay: current.overlay });
+        if (!stopped)
+          worker.postMessage({
+            recipe,
+            depthRef: current.depthRef,
+            edge: full ? 0 : 360,
+            cube,
+            overlay: current.overlay,
+          });
       } catch (error) {
         finish(undefined, error);
       }
@@ -65,6 +82,7 @@ export function createStudioRenderer(
         image,
         overlay,
         maskVersion: current?.maskVersion,
+        depthVersion: current?.depthVersion,
         key: current?.key ?? id,
         full: current?.full ?? true,
       });
@@ -99,13 +117,19 @@ export function createStudioRenderer(
         masks.set(ref, { mask, version: ++version });
         worker.postMessage({ ref, mask });
       }
-      const tasks = variants.map((variant) => ({
-        variant,
-        key: JSON.stringify(variant.recipe),
-        maskVersion: masks.get(variant.recipe.effects.focus.maskRef ?? '')?.version ?? 0,
-        overlay: variant.id === overlayId,
-        full: false,
-      }));
+      const tasks = variants.map((variant) => {
+        const focus = variant.recipe.effects.focus;
+        const depthRef = focus.depthRef ?? (focus.maskRef?.startsWith('vision-') ? 'depth-' + photo : null);
+        return {
+          variant,
+          depthRef,
+          key: JSON.stringify(variant.recipe),
+          maskVersion: masks.get(focus.maskRef ?? '')?.version ?? 0,
+          depthVersion: masks.get(depthRef ?? '')?.version ?? 0,
+          overlay: variant.id === overlayId,
+          full: false,
+        };
+      });
       const priority = tasks.filter((t) => visible.includes(t.variant.id));
       for (const id of frames.keys())
         if (id !== 'original' && !variants.some((v) => v.id === id)) frames.delete(id);

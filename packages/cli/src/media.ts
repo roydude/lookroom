@@ -14,8 +14,8 @@ import {
   type Recipe,
 } from '@lookroom/core';
 import { synced, recipeToCube, decodeImageFile, renderImageFile } from '@lookroom/engine';
-import { searchCatalog, getCatalogItem, presets } from '@lookroom/registry';
-import { subjectMaskFor } from './masks.js';
+import { searchCatalog, getCatalogItem, presets, matchReferences } from '@lookroom/registry';
+import { focusMapsFor } from './masks.js';
 import { atomic, folder, readState, statePath } from './workspace.js';
 import type { CatalogEntry, ExportRequest, ManifestItem, Photo } from './contract.js';
 import { z } from 'zod';
@@ -40,7 +40,7 @@ export async function analyze(path: string) {
     if (exif?.[k] != null) tags[k] = exif[k];
   return analyzeRgbaBuffer(data, width, height, tags);
 }
-export function report(path: string, a: Analysis) {
+export function report(path: string, a: Analysis, query = '') {
   const category = {
     'warm-indoor': 'cafe',
     night: 'night',
@@ -50,13 +50,19 @@ export function report(path: string, a: Analysis) {
     overexposed: 'dessert',
     general: 'travel',
   }[a.sceneHint];
-  const recommendedPresets = [...new Set([...presets.filter((p) => p.category === category), ...presets])]
-    .slice(0, 3)
-    .map((p) => p.id);
+  const matchedReferences = matchReferences(query, a);
+  const recommendedPresets = [
+    ...new Set([
+      ...matchedReferences.map((ref) => ref.presetId),
+      ...presets.filter((p) => p.category === category).map((p) => p.id),
+      ...presets.map((p) => p.id),
+    ]),
+  ].slice(0, 3);
   return {
     path,
     ...a,
     summary: { ko: a.diagnosis.map((d) => d.ko).join(' '), en: a.diagnosis.map((d) => d.en).join(' ') },
+    matchedReferences,
     recommendedPresets,
     starterRecipe: mergeRecipe(createDefaultRecipe(), {
       ...a.starterDelta,
@@ -263,7 +269,7 @@ export async function batch(
       outPath,
       thumbnailPath,
       lut: await lutFor(root, recipe),
-      subjectMask: await subjectMaskFor(root, recipe, sources.get(path)),
+      ...(await focusMapsFor(root, recipe, sources.get(path))),
       target: opts.target ?? recipe.export.target,
       format: 'jpeg',
       maxWidth: opts.width ?? recipe.export.maxWidth,

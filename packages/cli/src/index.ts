@@ -8,6 +8,7 @@ import {
   getCapabilities,
   validateRecipe,
   createDefaultRecipe,
+  mergeRecipe,
   summarizeRecipeChips,
   diffRecipes,
   recipeSchema,
@@ -16,7 +17,7 @@ import {
 import { renderImageFile, renderCompareSheet, type SubjectMask } from '@lookroom/engine';
 import { getCatalogItem } from '@lookroom/registry';
 import { recipeForPhoto } from './contract.js';
-import { subjectMaskFor } from './masks.js';
+import { focusMapsFor } from './masks.js';
 import { analyze, report, batch, convert, items, lutFor, exportSchema, guardOutputs } from './media.js';
 import {
   atomic,
@@ -172,11 +173,18 @@ export async function execute(args: string[], base = process.cwd()): Promise<Rec
       const photos: ReturnType<typeof report>[] = [];
       for (const name of rest) {
         const file = path(name);
-        photos.push(report(file, await analyze(file)));
+        photos.push(report(file, await analyze(file), o.query));
       }
       if (existsSync(statePath(root)))
         await mutate(root, (s) => {
-          for (const { path, summary, recommendedPresets, starterRecipe, ...analysis } of photos) {
+          for (const {
+            path,
+            summary,
+            recommendedPresets,
+            matchedReferences,
+            starterRecipe,
+            ...analysis
+          } of photos) {
             const p = photo(s, path);
             p.analysis = analysis;
             delete p.error;
@@ -226,7 +234,7 @@ export async function execute(args: string[], base = process.cwd()): Promise<Rec
         outPath,
         format,
         lut,
-        subjectMask: await subjectMaskFor(root, recipe, p),
+        ...(await focusMapsFor(root, recipe, p)),
         target: o.out ? 'original' : 'naver-blog',
         maxWidth: 1200,
         stripGps: true,
@@ -261,12 +269,20 @@ export async function execute(args: string[], base = process.cwd()): Promise<Rec
       await guardOutputs(root, [file], [outPath]);
       await mkdir(dirname(outPath), { recursive: true });
       const subjectMasks: Record<string, SubjectMask> = Object.create(null);
-      const bound = recipes.map((r) => (source ? recipeForPhoto(r, source.id) : r));
-      for (const recipe of bound) {
-        const ref = recipe.effects.focus.maskRef;
-        if (!ref || subjectMasks[ref]) continue;
-        const mask = await subjectMaskFor(root, recipe, source);
-        if (mask) subjectMasks[ref] = mask;
+      const bound = [];
+      for (const input of recipes) {
+        let recipe = source ? recipeForPhoto(input, source.id) : input;
+        const { maskRef } = recipe.effects.focus;
+        if (source && maskRef) {
+          const { subjectMask, depthMap } = await focusMapsFor(root, recipe, source);
+          if (subjectMask) subjectMasks[maskRef] = subjectMask;
+          if (depthMap) {
+            const depthRef = 'depth-' + source.id;
+            subjectMasks[depthRef] = depthMap;
+            recipe = mergeRecipe(recipe, { effects: { focus: { depthRef } } });
+          }
+        }
+        bound.push(recipe);
       }
       const result = await renderCompareSheet(file, bound, outPath, { locale, luts, subjectMasks });
       const state = await mutate(

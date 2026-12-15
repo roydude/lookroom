@@ -67,6 +67,7 @@ async function sample(name: string) {
 function webRecipe(input: Recipe, photoId: string): Recipe {
   const recipe = validateRecipe(input);
   const focus = recipe.effects.focus;
+  focus.depthRef = null;
   focus.maskRef = focus.mode === 'subject' || focus.mode === 'depth' ? 'depth-' + photoId : null;
   return recipe;
 }

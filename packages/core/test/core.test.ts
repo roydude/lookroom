@@ -69,7 +69,7 @@ it('diagnoses yellow light, underexposure, blown whites and backlight', () => {
     c.analyzeRgbaBuffer(new Uint8Array(pixels.flatMap((rgb) => [...rgb, 255])), pixels.length, 1);
   const warm = analyze([231, 191, 75]);
   expect(warm.colorCast.yellow).toBeGreaterThan(40);
-  expect(warm.starterDelta.hsl?.yellow?.s).toBe(-30);
+  expect(warm.starterDelta.hsl?.yellow?.s).toBe(-14);
   expect(warm.histograms.green[191]).toBe(1);
   expect(warm.diagnosis[0].en).toContain('Yellow');
   const black = analyze([0, 0, 0]),
@@ -147,13 +147,14 @@ it('defaults legacy recipes, validates focus and reports one localized chip per 
     mode: 'off',
     amount: 0,
     feather: 35,
-    focalRange: 24,
+    focalRange: 36,
     focusDepth: null,
-    bokeh: 35,
+    bokeh: 22,
     center: [0.5, 0.5],
     radius: 0.36,
     invert: false,
     maskRef: null,
+    depthRef: null,
   });
   migrated.effects.focus.center[0] = 0;
   expect(c.createDefaultRecipe().effects.focus.center).toEqual([0.5, 0.5]);

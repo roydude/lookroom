@@ -42,11 +42,29 @@ const subjectMask = {
     Math.max(0, 255 - 3 * (((p % 32) - 12) ** 2 + (Math.floor(p / 32) - 10) ** 2)),
   ),
 };
+const depthMap = {
+  width: 48,
+  height: 33,
+  data: Uint8Array.from({ length: 48 * 33 }, (_, p) => Math.round((255 * (p % 48)) / 47)),
+};
 const optionsFor = (recipe: typeof complex) => ({
   lut,
+  depthMap: recipe.effects.focus.depthRef ? depthMap : undefined,
   subjectMask: ['subject', 'depth'].includes(recipe.effects.focus.mode) ? subjectMask : undefined,
 });
 const recipes = [
+  mergeRecipe(complex, {
+    effects: {
+      focus: {
+        mode: 'subject',
+        amount: 35,
+        maskRef: 'vision-test-a',
+        depthRef: 'depth-test',
+        focalRange: 36,
+      },
+    },
+    geometry: { straighten: 5, crop: { aspect: '3:2' } },
+  }),
   mergeRecipe(complex, { effects: { focus: { mode: 'radial', amount: 45, center: [0.3, 0.7] } } }),
   mergeRecipe(complex, { effects: { focus: { mode: 'tilt', amount: 65, invert: true } } }),
   mergeRecipe(complex, {
@@ -153,7 +171,7 @@ it.skipIf(!chrome)(
             data: Buffer.from(float.rgba.map((v) => Math.round(v * 255))),
           };
           const browserImage = await page.evaluate(
-            async ({ worker, data, width, height, recipe, cube, mask }) => {
+            async ({ worker, data, width, height, recipe, cube, mask, depth }) => {
               const source = new ImageData(
                 Uint8ClampedArray.from(atob(data), (c) => c.charCodeAt(0)),
                 width,
@@ -161,7 +179,11 @@ it.skipIf(!chrome)(
               );
               const subjectMask = { ...mask, data: Uint8Array.from(mask.data) };
               // Exercise both the legacy LUT argument and the options API.
-              const options = recipe.effects.focus.mode === 'off' ? cube : { lut: cube, subjectMask };
+              const depthMap = recipe.effects.focus.depthRef
+                ? { ...depth, data: Uint8Array.from(depth.data) }
+                : undefined;
+              const options =
+                recipe.effects.focus.mode === 'off' ? cube : { lut: cube, subjectMask, depthMap };
               const result = await new Promise<ImageData>((resolve, reject) => {
                 worker.onmessage = ({ data }) => resolve(data);
                 worker.onerror = (e) => reject(new Error(e.message));
@@ -179,6 +201,7 @@ it.skipIf(!chrome)(
               height,
               recipe,
               cube,
+              depth: { ...depthMap, data: [...depthMap.data] },
               mask: { ...subjectMask, data: [...subjectMask.data] },
             },
           );

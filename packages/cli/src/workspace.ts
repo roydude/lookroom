@@ -32,7 +32,16 @@ export async function atomic(file: string, data: string | Buffer) {
 export async function readState(root: string): Promise<StudioState> {
   if (!existsSync(statePath(root))) throw Error('Workspace missing. Run lookroom init');
   const state: StudioState = JSON.parse(await readFile(statePath(root), 'utf8'));
-  for (const v of state.variants) v.recipe = recipeForPhoto(v.recipe, v.photoId);
+  for (const v of state.variants) {
+    v.recipe = recipeForPhoto(v.recipe, v.photoId);
+    // An installed pack may finish extracting after the AI's single history
+    // entry. Hydrate that cache binding without recording a second user edit.
+    const focus = v.recipe.effects.focus;
+    if (focus.mode !== 'subject' || focus.depthRef || !focus.maskRef?.startsWith('vision-')) continue;
+    const ref = 'depth-' + v.photoId;
+    if (/^depth-[a-zA-Z0-9_-]+$/.test(ref) && existsSync(join(folder(root), 'masks', ref + '.png')))
+      focus.depthRef = ref;
+  }
   return state;
 }
 const log = (root: string) => join(folder(root), 'history.jsonl');

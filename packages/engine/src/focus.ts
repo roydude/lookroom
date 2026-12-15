@@ -47,6 +47,26 @@ function sampleDepth(mask: SubjectMask, [cx, cy]: Focus['center']) {
   return sum / (255 * n);
 }
 
+// Measure the plane on the original depth grid, independent of crop or proxy.
+// A median rejects depth errors on hair, reflective surfaces and small props.
+function subjectPlane(matte: SubjectMask, depth: SubjectMask) {
+  const bins = new Uint32Array(256);
+  let count = 0;
+  for (let y = 0, p = 0; y < depth.height; y++) {
+    const row = Math.floor(((y + 0.5) * matte.height) / depth.height) * matte.width;
+    for (let x = 0; x < depth.width; x++, p++) {
+      if (matte.data[row + Math.floor(((x + 0.5) * matte.width) / depth.width)] <= 153) continue;
+      bins[depth.data[p]]++;
+      count++;
+    }
+  }
+  if (!count) return;
+  for (let i = 0, n = 0; i < bins.length; i++) {
+    n += bins[i];
+    if (n * 2 >= count) return i / 255;
+  }
+}
+
 function validMask(mask?: SubjectMask) {
   return mask && mask.width > 0 && mask.height > 0 && mask.data.length === mask.width * mask.height
     ? mask
@@ -90,9 +110,9 @@ function subjectField(map: GeometryMap, mask: SubjectMask, invert: boolean, soft
   // Separable falloff in output space, including after crop and rotation.
   const lateral = new Float32Array(W),
     vertical = new Float32Array(H);
-  const above = Math.max(0.22, height * (0.78 + 0.2 * softness));
-  const below = Math.max(0.15, height * (0.38 + 0.2 * softness));
-  const side = W * Math.max(0.18, height * 0.55);
+  const above = Math.max(0.26, height * (0.94 + 0.2 * softness));
+  const below = Math.max(0.2, height * (0.48 + 0.2 * softness));
+  const side = W * Math.max(0.22, height * 0.72);
   for (let x = 0; x < W; x++) {
     const dx = Math.max(left - (x + 0.5), x + 0.5 - right, 0);
     lateral[x] = 1 - smooth(dx / side);
@@ -110,7 +130,7 @@ function groundFactor(ground: Defocus['ground'], x: number, y: number) {
 
 // Positive is behind the focal plane, negative is in front. Opposite
 // sides at equal distances must never share a blur layer.
-function defocus(map: GeometryMap, focus: Focus, mask?: SubjectMask): Defocus {
+function defocus(map: GeometryMap, focus: Focus, mask?: SubjectMask, depthMap?: SubjectMask): Defocus {
   const { W, H } = map;
   const {
     mode,
@@ -120,22 +140,28 @@ function defocus(map: GeometryMap, focus: Focus, mask?: SubjectMask): Defocus {
     invert,
   } = focus;
   const softness = Math.max(1e-6, feather / 100);
-  if (mask && mode === 'subject' && !isDepth(focus)) return subjectField(map, mask, invert, softness);
+  const optical = mode === 'subject' || mode === 'depth';
+  // Legacy depth-only recipes carry their distance map in the first slot.
+  const depth = optical ? (depthMap ?? (isDepth(focus) && !focus.depthRef ? mask : undefined)) : undefined;
+  const matte = mask && !focus.maskRef?.startsWith('depth-') && mask !== depth ? mask : undefined;
+  if (optical && matte && !depth) return subjectField(map, matte, invert, softness);
   const field = new Float32Array(W * H);
-  // Preserve the radial fallback only for unbound legacy subject recipes.
-  if (!mask && (isDepth(focus) || (mode === 'subject' && focus.maskRef))) return { field };
-  if (mask && isDepth(focus)) {
-    const plane = focus.focusDepth ?? sampleDepth(mask, focus.center);
-    const halfRange = (focus.focalRange ?? 24) / 200;
+  if (depth) {
+    const plane =
+      focus.focusDepth ?? (matte && subjectPlane(matte, depth)) ?? sampleDepth(depth, focus.center);
+    const halfRange = (focus.focalRange ?? 36) / 200;
     const falloff = 0.14 + 0.6 * softness;
     for (let y = 0, p = 0; y < H; y++)
       for (let x = 0; x < W; x++, p++) {
-        const distance = plane - coverageAt(mask, map, x, y);
-        const coc = unit((Math.abs(distance) - halfRange) / falloff);
-        field[p] = invert ? 1 - coc : distance < 0 ? -coc : coc;
+        const distance = plane - coverageAt(depth, map, x, y);
+        const outside = matte ? 1 - smooth((coverageAt(matte, map, x, y) - 0.12) / 0.48) : 1;
+        const coc = outside * unit((Math.abs(distance) - halfRange) / falloff);
+        field[p] = (distance < 0 ? -1 : 1) * (invert ? 1 - coc : coc);
       }
     return { field };
   }
+  // Preserve radial fallback only for unbound legacy subject recipes.
+  if (optical && (isDepth(focus) || focus.maskRef || focus.depthRef)) return { field };
   for (let y = 0, p = 0; y < H; y++) {
     const dy = (y + 0.5) / H - cy;
     for (let x = 0; x < W; x++, p++) {
@@ -149,15 +175,21 @@ function defocus(map: GeometryMap, focus: Focus, mask?: SubjectMask): Defocus {
 }
 
 /** Output-space blur coverage, from 0 (sharp) to 1 (fully defocused). */
-export function focusBlurMap(width: number, height: number, recipe: Recipe, mask?: SubjectMask) {
+export function focusBlurMap(
+  width: number,
+  height: number,
+  recipe: Recipe,
+  mask?: SubjectMask,
+  depthMap?: SubjectMask,
+) {
   const map = geometryMap(width, height, recipe.geometry);
   const focus = recipe.effects.focus;
   if (!recipe.amount || !focus?.amount || focus.mode === 'off') return new Float32Array(map.W * map.H);
-  const { field, ground } = defocus(map, focus, validMask(mask));
+  const { field, ground } = defocus(map, focus, validMask(mask), validMask(depthMap));
   if (ground) {
     for (let y = 0, p = 0; y < map.H; y++)
       for (let x = 0; x < map.W; x++, p++) field[p] *= groundFactor(ground, x, y);
-  } else if (isDepth(focus)) for (let i = 0; i < field.length; i++) field[i] = Math.abs(field[i]);
+  } else if (isDepth(focus) || depthMap) for (let i = 0; i < field.length; i++) field[i] = Math.abs(field[i]);
   return field;
 }
 
@@ -304,18 +336,22 @@ export function applyFocus(
   focus: Focus,
   map: GeometryMap,
   mask?: SubjectMask,
+  depthMap?: SubjectMask,
 ) {
   if (!focus?.amount || focus.mode === 'off') return;
   const source = validMask(mask);
-  const { field, ground } = defocus(map, focus, source);
-  const depth = source && isDepth(focus);
-  const matte = source && focus.mode === 'subject' && !depth;
+  const distanceMap = validMask(depthMap);
+  const { field, ground } = defocus(map, focus, source, distanceMap);
+  const optical = focus.mode === 'subject' || focus.mode === 'depth';
+  const depth = optical && (distanceMap || (source && isDepth(focus) && !focus.depthRef));
+  const matte = optical && source && !depth;
+  const dual = optical && distanceMap && source && !focus.maskRef?.startsWith('depth-');
   const subject = matte && !focus.invert;
   const t = focus.amount / 100;
-  const curved = t * (0.42 + 0.58 * t);
-  const spread = Math.max(3, Math.max(width, height) * 0.036) * curved;
+  const curved = t * (0.38 + 0.62 * t);
+  const spread = Math.max(2.5, Math.max(width, height) * 0.024) * curved;
   const first = spread < 2 || (!matte && !depth) ? 2 : depth && (focus.amount <= 22 || spread < 4) ? 1 : 0;
-  const boost = (focus.bokeh ?? 35) * 0.04;
+  const boost = (focus.bokeh ?? 22) * 0.04;
   const layers: Layer[] = [];
   // Depth bands at 1/4, 1/2 and full radius. Splat to adjacent levels
   // before reduction to suppress bleed from sharp faces and nearer edges.
@@ -333,7 +369,8 @@ export function applyFocus(
           : 1;
       const i = p * 4;
       const specular = smooth((luma(rgba[i], rgba[i + 1], rgba[i + 2]) - 0.66) / 0.34);
-      const weight = purity * rgba[i + 3] * (1 + specular * boost);
+      const clean = dual && !focus.invert ? 1 - smooth(coverageAt(source, map, x, y) / 0.25) : 1;
+      const weight = clean * purity * rgba[i + 3] * (1 + specular * boost);
       const base = signed < 0 ? 3 : 0;
       const index = band(coc, first);
       const level = Math.ceil(index) - 1;

@@ -22,9 +22,9 @@ export function mixer(recipe: Recipe) {
     table[j * 3 + 2] = (a.l + (b.l - a.l) * t) * 0.01;
   }
   return (a: Float32Array, i: number) => {
-    const r = unit(a[i]),
-      g = unit(a[i + 1]),
-      b = unit(a[i + 2]);
+    const r = linearToSrgb(unit(a[i])),
+      g = linearToSrgb(unit(a[i + 1])),
+      b = linearToSrgb(unit(a[i + 2]));
     const hi = Math.max(r, g, b),
       lo = Math.min(r, g, b),
       d = hi - lo;
@@ -39,11 +39,13 @@ export function mixer(recipe: Recipe) {
     if (h < 0) h += 360;
     if (h >= 360) h -= 360;
     const light = l + table[j + 2] * Math.min(l, 1 - l) * Math.min(1, d * 10);
-    const chroma = (1 - Math.abs(2 * light - 1)) * unit(s * (1 + table[j + 1]));
+    const shift = table[j + 1];
+    const saturation = s + s * shift * (shift > 0 ? (1 - s) * (1 - 0.6 * s) : 1);
+    const chroma = (1 - Math.abs(2 * light - 1)) * unit(saturation);
     const base = light - 0.5 * chroma;
-    a[i] = base + chroma * hueChannel(h);
-    a[i + 1] = base + chroma * hueChannel(h + 240);
-    a[i + 2] = base + chroma * hueChannel(h + 120);
+    a[i] = srgbToLinear(base + chroma * hueChannel(h));
+    a[i + 1] = srgbToLinear(base + chroma * hueChannel(h + 240));
+    a[i + 2] = srgbToLinear(base + chroma * hueChannel(h + 120));
   };
 }
 export function grading(recipe: Recipe) {
@@ -52,23 +54,23 @@ export function grading(recipe: Recipe) {
   const table = new Float32Array(4097 * 3);
   for (let j = 0; j <= 4096; j++) {
     const y = j / 4096,
-      sh = 1 - smooth(y / 0.42),
-      hi = smooth((y - 0.22) / 0.78);
+      sh = 1 - smooth((y - 0.08) / 0.45),
+      hi = smooth((y - 0.53) / 0.45);
     const weights = [sh, 1 - sh - hi, hi];
     for (let c = 0; c < 3; c++)
       for (let k = 0; k < 3; k++) {
         const { hue, sat, lum } = tones[k];
         table[3 * j + c] +=
           weights[k] *
-          (lum * 0.002 +
-            (0.025 + 0.4 * Math.sqrt(y)) * (hueChannel(hue + [0, 240, 120][c]) - 0.5) * sat * 0.01);
+          4 *
+          y *
+          (1 - y) *
+          (lum * 0.002 + 0.32 * (hueChannel(hue + [0, 240, 120][c]) - 0.5) * sat * 0.01);
       }
   }
   return (a: Float32Array, i: number) => {
-    const j = 3 * Math.round(unit(luma(a[i], a[i + 1], a[i + 2])) * 4096);
-    a[i] += table[j];
-    a[i + 1] += table[j + 1];
-    a[i + 2] += table[j + 2];
+    const j = 3 * Math.round(linearToSrgb(unit(luma(a[i], a[i + 1], a[i + 2]))) * 4096);
+    for (let c = 0; c < 3; c++) a[i + c] = srgbToLinear(unit(linearToSrgb(unit(a[i + c])) + table[j + c]));
   };
 }
 // Sort fractional coordinates and their strides to choose one of six tetrahedra.
@@ -143,7 +145,11 @@ export function selective(a: Float32Array, recipe: Recipe, lut?: CubeLut) {
       const max = Math.max(r, g, b),
         min = Math.min(r, g, b);
       const muted = 1 - unit((max - min) / (max + 0.02));
-      const gain = (1 + vib * muted * (r > g && g > b ? 0.35 : 1)) * (1 + sat);
+      const warm = smooth((r - b) * 8) * smooth((r - g + 0.02) * 10);
+      const requested = (1 + vib * muted * muted * (1 - 0.7 * warm)) * (1 + sat);
+      // Limit positive saturation to remaining RGB headroom around luminance.
+      const room = Math.max(0, Math.min((1 - max) / Math.max(max - y, 1e-6), min / Math.max(y - min, 1e-6)));
+      const gain = requested <= 1 ? requested : 1 + ((requested - 1) * room) / (room + requested - 1);
       a[i] = y + (r - y) * gain;
       a[i + 1] = y + (g - y) * gain;
       a[i + 2] = y + (b - y) * gain;

@@ -60,10 +60,10 @@ export async function writeMaskPng(root: string, maskRef: string, png: Buffer) {
   await atomic(await maskPath(root, maskRef), png);
 }
 
-export async function subjectMaskFor(root: string, recipe: Recipe, photo?: Photo) {
-  if (!photo) return;
-  const { mode, maskRef, center } = recipeForPhoto(recipe, photo.id).effects.focus;
-  if ((mode !== 'subject' && mode !== 'depth') || !maskRef) return;
+export async function focusMapsFor(root: string, recipe: Recipe, photo?: Photo) {
+  if (!photo) return {};
+  const { mode, maskRef, center, depthRef } = recipeForPhoto(recipe, photo.id).effects.focus;
+  if ((mode !== 'subject' && mode !== 'depth') || !maskRef) return {};
   let png = await readMaskPng(root, maskRef);
   // A synced look may reach batch export before that photo has been selected.
   // Never reinterpret an unavailable depth pack as an instance matte.
@@ -71,7 +71,12 @@ export async function subjectMaskFor(root: string, recipe: Recipe, photo?: Photo
     const native = await nativeMaskFor(root, photo, { center }).catch(() => undefined);
     if (native) png = await readMaskPng(root, native.maskRef);
   }
-  return png ? decodeMask(png) : undefined;
+  const secondary = depthRef ?? (maskRef.startsWith('vision-') ? 'depth-' + photo.id : null);
+  const depth = secondary && (await readMaskPng(root, secondary));
+  return {
+    subjectMask: png ? await decodeMask(png) : undefined,
+    depthMap: depth ? await decodeMask(depth) : undefined,
+  };
 }
 
 export async function nativeMaskFor(

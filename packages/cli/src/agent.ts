@@ -153,7 +153,7 @@ async function execute(
           '--output-format',
           'json',
           '--effort',
-          'low',
+          'medium',
           '--disable-slash-commands',
           '--sandbox',
           '--print-timeout',
@@ -181,7 +181,7 @@ async function execute(
             '-c',
             'web_search="disabled"',
             '-c',
-            'model_reasoning_effort="low"',
+            'model_reasoning_effort="medium"',
             '-c',
             'approval_policy="never"',
             '-',
@@ -241,7 +241,7 @@ async function execute(
   });
 }
 
-export function createAgentBridge(path = process.env.PATH ?? '', timeoutMs = 60_000) {
+export function createAgentBridge(path = process.env.PATH ?? '', timeoutMs = 45_000) {
   let cache: Promise<Map<Provider, string>> | undefined;
   async function detect() {
     const files = new Map<Provider, string>();

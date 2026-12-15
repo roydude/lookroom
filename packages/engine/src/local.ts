@@ -1,4 +1,4 @@
-import { luma, unit } from './math.js';
+import { luma, unit, linearToSrgb, srgbToLinear } from './math.js';
 import type { Frame } from './geometry.js';
 // Running sums with clipped windows: constant work per pixel independent of radius.
 function box(a: Float32Array, w: number, h: number, r: number) {
@@ -25,25 +25,29 @@ function box(a: Float32Array, w: number, h: number, r: number) {
   }
   return a;
 }
-export function mask({ rgba: a, width: w, height: h }: Frame, r: number, dark = false) {
+export function mask({ rgba: a, width: w, height: h }: Frame, r: number) {
   const values = new Float32Array(w * h);
   for (let i = 0, j = 0; i < a.length; i += 4, j++)
-    values[j] = dark ? Math.min(a[i], a[i + 1], a[i + 2]) : luma(a[i], a[i + 1], a[i + 2]);
-  return box(values, w, h, r);
+    values[j] = linearToSrgb(unit(luma(a[i], a[i + 1], a[i + 2])));
+  return box(box(values, w, h, r), w, h, r);
 }
 export function local(frame: Frame, amount: number, radius: number, dehaze = false) {
   if (!amount) return;
   const a = frame.rgba,
-    base = mask(frame, radius, dehaze);
+    base = mask(frame, radius);
   for (let i = 0, j = 0; i < a.length; i += 4, j++) {
-    if (dehaze) {
-      const gain = 1 / (1 - amount * unit(base[j]) * 0.75);
-      for (let k = i; k < i + 3; k++) a[k] = 1 + (a[k] - 1) * gain;
-    } else {
-      const delta = (luma(a[i], a[i + 1], a[i + 2]) - base[j]) * amount;
-      a[i] += delta;
-      a[i + 1] += delta;
-      a[i + 2] += delta;
-    }
+    const y = luma(a[i], a[i + 1], a[i + 2]);
+    if (y <= 1e-5 || y >= 1) continue;
+    const x = linearToSrgb(y);
+    const d = x - base[j];
+    // Suppress large steps across silhouettes, preserve small surface texture.
+    const edge = d / (1 + 160 * d * d);
+    const envelope = 4 * x * (1 - x);
+    const delta = amount * envelope * (dehaze ? (x - 0.58) * 0.35 + edge * 0.5 : edge);
+    const gain = Math.max(0.75, Math.min(1.35, (x + delta) / x));
+    const ratio = Math.min(srgbToLinear(unit(x * gain)) / y, 1 / Math.max(a[i], a[i + 1], a[i + 2]));
+    a[i] *= ratio;
+    a[i + 1] *= ratio;
+    a[i + 2] *= ratio;
   }
 }

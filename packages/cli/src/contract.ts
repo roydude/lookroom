@@ -46,12 +46,22 @@ export interface NativeMask {
 
 /** Hydrate legacy recipes and never reuse another photo's depth map or instance matte. */
 export function recipeForPhoto(input: Recipe, photoId: string): Recipe {
-  const recipe = input.effects.focus?.focalRange === undefined ? validateRecipe(input) : input;
+  const recipe =
+    input.effects.focus?.depthRef === undefined || input.effects.focus.focalRange === undefined
+      ? validateRecipe(input)
+      : input;
   const { mode, maskRef } = recipe.effects.focus;
   if (mode !== 'subject' && mode !== 'depth') return recipe;
-  if (mode === 'subject' && maskRef?.startsWith('vision-' + photoId + '-')) return recipe;
-  const ref = (mode === 'depth' || maskRef?.startsWith('depth-') ? 'depth-' : 'subject-') + photoId;
-  return maskRef === ref ? recipe : mergeRecipe(recipe, { effects: { focus: { maskRef: ref } } });
+  const depthRef = recipe.effects.focus.depthRef ? 'depth-' + photoId : null;
+  const native = maskRef?.startsWith('vision-' + photoId + '-');
+  const ref =
+    native && (mode === 'subject' || depthRef)
+      ? maskRef
+      : ((mode === 'depth' && !depthRef) || maskRef?.startsWith('depth-') ? 'depth-' : 'subject-') + photoId;
+  const secondary = ref === depthRef ? null : depthRef;
+  return maskRef === ref && recipe.effects.focus.depthRef === secondary
+    ? recipe
+    : mergeRecipe(recipe, { effects: { focus: { maskRef: ref, depthRef: secondary } } });
 }
 
 /** Normalize a visual instruction into an ordinary undoable recipe edit in either adapter. */
@@ -62,7 +72,7 @@ export function resolveFocusTarget(
 ): AgentCommandResult {
   const { focusTarget } = result;
   if (!focusTarget) return result;
-  const { mode, amount = 50, center = [0.5, 0.5], focalRange = 24, bokeh = 35, invert = false } = focusTarget;
+  const { mode, amount = 26, center = [0.5, 0.5], focalRange = 36, bokeh = 22, invert = false } = focusTarget;
   const maskRef =
     mode === 'subject' ? (nativeMaskRef ?? 'depth-' + photoId) : mode === 'depth' ? 'depth-' + photoId : null;
   const patch = result.recipePatch;
@@ -82,6 +92,7 @@ export function resolveFocusTarget(
           bokeh,
           invert,
           maskRef,
+          depthRef: null,
         },
       },
     },

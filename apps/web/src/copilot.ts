@@ -9,7 +9,7 @@ import {
   type CommandRequest,
   type Recipe,
 } from '@lookroom/core';
-import { luts, presets } from '@lookroom/registry';
+import { luts, presets, matchReferences } from '@lookroom/registry';
 import type { Locale } from '@lookroom/studio';
 import { labels } from './i18n';
 import { preview } from './images';
@@ -135,7 +135,9 @@ export async function generate(
       ' distinct absolute edits). Each edit must match this shape: ' +
       JSON.stringify({ name: 'title', light, color }) +
       '. Exposure in [-1.5,1.5], other controls in [-100,100]. RGB histogram: ' +
-      JSON.stringify(a.histograms);
+      JSON.stringify(a.histograms) +
+      '. Borrow restrained tone and colour from these references. Keep blacks rich and avoid orange clipping. ' +
+      JSON.stringify(matchReferences(prompt, a));
     return parseSuggestions(await remote(model, key, text, await preview(await proxy())), local.recipes);
   } catch {
     return { ...local, diagnosis: labels[locale].fallback + ' ' + local.diagnosis };
@@ -157,6 +159,7 @@ export async function generateCommand(
     prompt,
     locale,
     nativeSubject: false,
+    matchedReferences: matchReferences(prompt, analysis),
     telemetry: analysis && {
       sceneHint: analysis.sceneHint,
       meanLuminance: analysis.meanLuminance,
@@ -174,7 +177,7 @@ export async function generateCommand(
       curves,
       colorGrading,
       detail,
-      effects: { ...effects, focus: { ...effects.focus, maskRef: null } },
+      effects: { ...effects, focus: { ...effects.focus, maskRef: null, depthRef: null } },
     },
     presetIds: presets.map((p) => p.id),
     lutPaths: luts.map((l) => l.src),

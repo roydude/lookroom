@@ -69,7 +69,7 @@ async function protectInput(input: string, ...paths: string[]) {
   }
 }
 export async function renderImageFile(inputPath: string, recipe: Recipe, options: ExportOptions = {}) {
-  const { outPath, thumbnailPath, lut, subjectMask, ...overrides } = options;
+  const { outPath, thumbnailPath, lut, subjectMask, depthMap, ...overrides } = options;
   const config = mergeRecipe(recipe, { export: overrides }).export;
   const { target, thumbnail, format } = config;
   const source = parse(inputPath),
@@ -80,7 +80,7 @@ export async function renderImageFile(inputPath: string, recipe: Recipe, options
     : undefined;
   await protectInput(inputPath, output, ...(thumb ? [thumb] : []));
   const input = await decodeImageFile(inputPath);
-  const pixels = renderRgba8(input.data, input.width, input.height, recipe, { lut, subjectMask });
+  const pixels = renderRgba8(input.data, input.width, input.height, recipe, { lut, subjectMask, depthMap });
   const quality = target === 'naver-blog' ? clamp(config.quality, 88, 92) : config.quality;
   const encode = (image: sharp.Sharp) => {
     if (!config.stripGps && input.metadata?.exif) {
@@ -133,6 +133,7 @@ export interface SheetOptions {
   locale?: 'ko' | 'en';
   luts?: Record<string, CubeLut>;
   subjectMask?: SubjectMask;
+  depthMap?: SubjectMask;
   subjectMasks?: Record<string, SubjectMask>;
 }
 export async function renderCompareSheet(
@@ -167,6 +168,7 @@ export async function renderCompareSheet(
     const ref = r.effects.focus?.maskRef;
     const p = renderRgba8(data, info.width, info.height, r, {
       lut: options.luts?.[r.lut.src ?? r.id],
+      depthMap: options.subjectMasks?.[r.effects.focus?.depthRef ?? ''] ?? options.depthMap,
       subjectMask: (ref ? options.subjectMasks?.[ref] : undefined) ?? options.subjectMask,
     });
     const photo = await raw(p)

@@ -7,7 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import sharp from 'sharp';
-import { presets } from '@lookroom/registry';
+import { critiqueGrade } from '../src/critique.js';
+import { presets, matchReferences } from '@lookroom/registry';
 import { parseCubeLut, createDefaultRecipe, mergeRecipe } from '@lookroom/core';
 import { renderCompareSheet, renderImageFile } from '@lookroom/engine';
 import { runCli, createStudioServer, extractAppleVisionMask, hasNativeAppleVision } from '../src/index.js';
@@ -55,6 +56,10 @@ it('exercises discovery, analysis, local catalog, planning, comparison and conve
   expect((await cli('capabilities')).parameters['light.exposure'].softMax).toBe(1.5);
   const { photos } = await cli('analyze', 'a.jpg', 'b.jpg', '--locale', 'en');
   expect(photos).toHaveLength(2);
+  expect(photos[0].matchedReferences).toHaveLength(2);
+  expect((await cli('analyze', 'a.jpg', '--query', '풍경 바다')).photos[0].matchedReferences[0].id).toBe(
+    'coastal-editorial-landscape',
+  );
   expect(photos[0].summary.en).toBeTruthy();
   expect(photos[0].recommendedPresets.length).toBeGreaterThan(1);
   expect(Object.keys(photos[0].tonalDistribution)).toHaveLength(5);
@@ -76,7 +81,9 @@ it('exercises discovery, analysis, local catalog, planning, comparison and conve
   const convert = (from: string, to: string, input: string) =>
     cli('convert', '--from', from, '--to', to, '--in', input, '--size', '17');
   const xmp = await convert('recipe', 'xmp', 'r.json');
-  expect((await convert('xmp', 'recipe', xmp.outPath)).recipe.light.shadows).toBe(28);
+  expect((await convert('xmp', 'recipe', xmp.outPath)).recipe.light.shadows).toBe(
+    presets[0].recipe.light.shadows,
+  );
   const cube = await convert('recipe', 'cube', 'r.json');
   expect(parseCubeLut(await readFile(cube.outPath, 'utf8')).size).toBe(17);
   const imported = await convert('cube', 'recipe', cube.outPath);
@@ -195,9 +202,11 @@ it('coordinates CLI, HTTP and WS edits, selection, sync, undo and redo', async (
     expect((await updated).type).toBe('workspace_updated');
     expect(JSON.parse((await read('.lookroom/history.jsonl')).trim().split('\n').at(-1)!).actor).toBe('user');
     const { changes } = await cli('history', '--since', 'mine', '--who', 'codex');
-    expect(changes[0].changes).toEqual([{ path: 'hsl.yellow.s', before: -34, after: -39 }]);
+    expect(changes[0].changes).toEqual([
+      { path: 'hsl.yellow.s', before: presets[0].recipe.hsl.yellow.s, after: -39 },
+    ]);
     await cli('history', 'undo');
-    expect((await api('state')).variants[0].recipe.hsl.yellow.s).toBe(-34);
+    expect((await api('state')).variants[0].recipe.hsl.yellow.s).toBe(presets[0].recipe.hsl.yellow.s);
     expect((await api('history/redo', 'POST')).variants[0].recipe.hsl.yellow.s).toBe(-39);
     expect((await api('state/selection', 'PUT', { split: 0.7 })).split).toBe(0.7);
     const edited = event();
@@ -210,7 +219,9 @@ it('coordinates CLI, HTTP and WS edits, selection, sync, undo and redo', async (
       (await api('export', 'POST', { target: 'naver-blog', width: 966, all: false })).manifest[0].width,
     ).toBe(966);
     const xmp = await api('convert/xmp', 'POST', { recipe: presets[0].recipe });
-    expect((await api('convert/xmp', 'POST', xmp)).recipe.light.shadows).toBe(28);
+    expect((await api('convert/xmp', 'POST', xmp)).recipe.light.shadows).toBe(
+      presets[0].recipe.light.shadows,
+    );
     const cube = await api('convert/cube', 'POST', { recipe: presets[0].recipe, size: 17 });
     expect((await api('convert/cube', 'POST', cube)).recipe.lut.intensity).toBe(1);
     expect((await api('catalog')).items.length).toBeGreaterThan(12);
@@ -476,10 +487,10 @@ it.skipIf(process.platform === 'win32')(
       `
     const text = require('node:fs').readFileSync(0, 'utf8');
     const context = JSON.parse(text.trim().split('\\n').at(-1));
-    if (!process.argv.includes('model_reasoning_effort="low"') || !process.argv.includes('approval_policy="never"') ||
+    if (!process.argv.includes('model_reasoning_effort="medium"') || !process.argv.includes('approval_policy="never"') ||
         !process.argv.includes('--json') || process.argv.includes(context.prompt) ||
         !context.selection.activePhotoId || !context.recipe.light || !context.catalog.length ||
-        !context.analysis.colorCast || context.analysis.exif || context.analysis.histograms) process.exit(1);
+        context.matchedReferences.length !== 2 || !context.matchedReferences[0].tonalTarget || !context.analysis.colorCast || context.analysis.exif || context.analysis.histograms) process.exit(1);
     const result = {summary: '그림자를 올렸어요', recipePatch: {light: {shadows: context.recipe.light.shadows + 10}}};
     console.log(JSON.stringify({type:'thread.started'}));
     console.log(JSON.stringify({type: 'item.completed', item: {type:'agent_message', text: JSON.stringify(result)}}));
@@ -832,6 +843,18 @@ it('renders masks in apply, compare and batch, rebinding a synced subject look p
     expect(await compare('export/a.jpg', 'expected-depth.jpg')).toBe(true);
     expect(await compare('expected.jpg', 'expected-depth.jpg')).toBe(false);
     const native = mergeRecipe(recipe, { effects: { focus: { maskRef: 'vision-' + a.id + '-abcd' } } });
+    const dual = mergeRecipe(recipe, { effects: { focus: { depthRef } } });
+    expect(recipeForPhoto(dual, b.id).effects.focus.depthRef).toBe('depth-' + b.id);
+    await api('export', { photoIds: [a.id], target: 'original', recipe: dual });
+    await renderImageFile(a.path, dual, {
+      outPath: file('expected-dual.jpg'),
+      target: 'original',
+      subjectMask,
+      depthMap: depth,
+      thumbnail: { enabled: false },
+    });
+    expect(await compare('export/a.jpg', 'expected-dual.jpg')).toBe(true);
+    expect(await compare('expected.jpg', 'expected-dual.jpg')).toBe(false);
     expect(recipeForPhoto(native, a.id)).toEqual(native);
     expect(recipeForPhoto(native, b.id).effects.focus.maskRef).toBe('subject-' + b.id);
     expect(recipeForPhoto(depthRecipe, b.id).effects.focus.maskRef).toBe('depth-' + b.id);
@@ -941,9 +964,9 @@ it.skipIf(process.platform !== 'darwin')(
       expect(focus).toMatchObject({
         mode: 'subject',
         center: [0.5, 0.6],
-        amount: 64,
+        amount: 28,
         focalRange: 18,
-        bokeh: 45,
+        bokeh: 28,
       });
       expect(focus.maskRef).not.toBe(first.maskRef);
       await verify(await readFile(file('.lookroom/masks/' + focus.maskRef + '.png')));
@@ -1081,7 +1104,13 @@ it('keeps a failed visual command in place and creates just one new mood by defa
       });
       expect(response.state.variants).toHaveLength(1);
       const focus = response.state.variants[0].recipe.effects.focus;
-      expect(focus).toMatchObject({ mode: 'subject', center: [0.5, 0.5], amount: 32, bokeh: 25 });
+      expect(focus).toMatchObject({
+        mode: 'subject',
+        center: [0.5, 0.5],
+        amount: 26,
+        bokeh: 22,
+        focalRange: 36,
+      });
       expect(focus.maskRef).toMatch((await hasNativeAppleVision()) ? /^vision-/ : /^depth-/);
     }
     expect((await run('성수동 브런치 4종 만들어줘')).state.variants).toHaveLength(5);
@@ -1134,7 +1163,7 @@ it.skipIf(process.platform === 'win32')(
       '--output-format',
       'json',
       '--effort',
-      'low',
+      'medium',
       '--disable-slash-commands',
       '--sandbox',
       '--print-timeout',
@@ -1238,6 +1267,77 @@ it.skipIf(process.platform === 'win32')(
         providers: order,
         active: 'codex',
       });
+    } finally {
+      await close();
+    }
+  },
+);
+
+it('checks perceptual shadow lift, orange clipping, local contrast and explicitly requested strong blur', () => {
+  const limits = matchReferences('food')[0].guardrails;
+  const pixels = {
+    width: 4,
+    height: 1,
+    data: Uint8Array.of(26, 22, 18, 255, 234, 142, 70, 255, 125, 125, 125, 255, 80, 80, 80, 255),
+  };
+  const check = (recipe: ReturnType<typeof createDefaultRecipe>, prompt = 'food') =>
+    critiqueGrade(pixels, recipe, prompt, limits);
+  const washed = check(mergeRecipe(createDefaultRecipe(), { light: { exposure: 3 } }));
+  expect(washed.issues.washed).toBe(true);
+  expect(washed.recipe.light.exposure).toBeLessThan(3);
+  const neon = check(
+    mergeRecipe(createDefaultRecipe(), { color: { saturation: 100 }, hsl: { orange: { s: 100 } } }),
+  );
+  expect(neon.issues.neon).toBe(true);
+  expect(neon.recipe.color.saturation).toBeLessThan(100);
+  const crunchy = check(
+    mergeRecipe(createDefaultRecipe(), {
+      curves: {
+        luma: [
+          [0, 0],
+          [0.38, 0],
+          [0.45, 1],
+          [1, 1],
+        ],
+      },
+    }),
+  );
+  expect(crunchy.issues.crunchy).toBe(true);
+  const strong = mergeRecipe(createDefaultRecipe(), { effects: { focus: { mode: 'radial', amount: 95 } } });
+  expect(check(strong).recipe.effects.focus.amount).toBe(28);
+  expect(check(strong, 'heavy background blur').recipe.effects.focus.amount).toBe(95);
+  expect(check(strong, 'avoid heavy background blur').recipe.effects.focus.amount).toBe(28);
+});
+
+it.skipIf(process.platform === 'win32')(
+  'checks AI edits and generated looks before writing a single undoable entry',
+  async () => {
+    await mockAgent(
+      'codex',
+      `
+    const context=JSON.parse(require('node:fs').readFileSync(0,'utf8').trim().split('\\n').at(-1));
+    const recipe=context.recipe;
+    if (context.matchedReferences[0].id!=='editorial-bistro-food') process.exit(1);
+    recipe.detail.clarity=100;
+    recipe.detail.dehaze=95;
+    recipe.light.exposure=3;
+    recipe.effects.focus={...recipe.effects.focus,mode:'radial',amount:94};
+    console.log(JSON.stringify(context.prompt.includes('look') ? {summary:'food',createVariants:[recipe]} :
+      {summary:'food',recipePatch:{light:recipe.light,detail:recipe.detail,effects:recipe.effects}}));
+  `,
+    );
+    const { run, api, close } = await commands(dir);
+    try {
+      for (const prompt of ['food polish', 'food look']) {
+        const response = await run(prompt, { forceAi: true });
+        expect(response.engine).toBe('codex');
+        const [v] = response.state.variants;
+        expect(v.recipe.light.exposure).toBeCloseTo(0.35);
+        expect(v.recipe.detail.clarity).toBeLessThanOrEqual(5);
+        expect(v.recipe.detail.dehaze).toBeLessThanOrEqual(3);
+        expect(v.recipe.effects.focus.amount).toBe(28);
+        expect((await api('history/undo', {})).variants).toHaveLength(0);
+      }
     } finally {
       await close();
     }

@@ -50,10 +50,10 @@ export const presets = [
     '흰 벽과 식기의 색을 맑게',
     'Keep walls and dishes neutral',
     {
-      light: { exposure: 0.2, contrast: -14, highlights: -32, shadows: 28, whites: 6 },
-      color: { temperature: -5, tint: 3 },
-      hsl: { yellow: { s: -34, l: 7 } },
-      detail: { clarity: -4 },
+      light: { exposure: 0.13, contrast: 3, highlights: -16, shadows: 14, whites: 5, blacks: -3 },
+      color: { temperature: -4, tint: 2, saturation: -3 },
+      hsl: { yellow: { s: -16, l: 4 } },
+      detail: { clarity: -2 },
     },
   ),
   preset(
@@ -68,10 +68,10 @@ export const presets = [
     '바삭한 표면과 따뜻한 속살을 강조',
     'Bring out crisp texture and warmth',
     {
-      light: { exposure: 0.15, shadows: 32, highlights: -28 },
-      color: { temperature: -6, tint: 3, vibrance: 18, saturation: -3 },
-      hsl: { orange: { h: -6, s: 20, l: 12 }, red: { s: 14 }, yellow: { s: -30 } },
-      detail: { texture: 10 },
+      light: { exposure: 0.09, contrast: 7, shadows: 9, highlights: -16, blacks: -4, whites: 3 },
+      color: { temperature: 1, tint: 2, vibrance: 4, saturation: -4 },
+      hsl: { orange: { h: 2, s: -5, l: 4 }, red: { s: -3 }, yellow: { s: -9 } },
+      detail: { texture: 6, clarity: 2 },
     },
   ),
   preset(
@@ -86,18 +86,20 @@ export const presets = [
     '오후 햇살이 남은 일상 스냅',
     'Give everyday snapshots an afternoon glow',
     {
-      light: { exposure: 0.15, highlights: -25 },
-      color: { temperature: 5, tint: 3, saturation: -5 },
+      light: { exposure: 0.1, highlights: -13, shadows: 7, contrast: 3 },
+      color: { temperature: 4, tint: 2, saturation: -6 },
       curves: {
         luma: [
-          [0, 0.018],
-          [0.06, 0.085],
-          [0.35, 0.35],
-          [1, 0.96],
+          [0, 0],
+          [0.12, 0.126],
+          [0.36, 0.353],
+          [0.68, 0.695],
+          [1, 0.985],
         ],
       },
-      colorGrading: { midtones: { hue: 44, sat: 8 } },
-      effects: { grain: { amount: 28, size: 30, seed: 400 } },
+      hsl: { orange: { l: 3, s: -3 }, green: { s: -9 } },
+      colorGrading: { shadows: { hue: 210, sat: 3 }, midtones: { hue: 42, sat: 5 } },
+      effects: { grain: { amount: 12, size: 26, seed: 400 } },
     },
   ),
   preset(
@@ -112,10 +114,10 @@ export const presets = [
     '맑은 날의 공기와 거리 색을 보존',
     'Keep daylight street scenes airy',
     {
-      light: { contrast: 12, shadows: 16, highlights: -22 },
-      color: { temperature: -5 },
-      hsl: { green: { h: -20, s: -30 }, blue: { h: -12, s: -16, l: 14 }, aqua: { s: 14 } },
-      colorGrading: { shadows: { hue: 198, sat: 6 } },
+      light: { contrast: 7, shadows: 8, highlights: -14, blacks: -3 },
+      color: { temperature: -3, saturation: -3, vibrance: 4 },
+      hsl: { green: { h: -7, s: -12 }, blue: { h: -5, s: -7, l: 5 }, aqua: { s: -4 } },
+      colorGrading: { shadows: { hue: 202, sat: 4 } },
     },
   ),
   preset(
@@ -130,9 +132,10 @@ export const presets = [
     '매콤한 요리의 윤기를 강조',
     'Show the gloss of spicy dishes',
     {
-      light: { highlights: -22, shadows: 17 },
-      hsl: { red: { s: 22, l: 6 }, orange: { h: -7, s: 17 }, green: { s: 12 } },
-      detail: { texture: 13, sharpening: 9 },
+      light: { exposure: 0.06, contrast: 6, highlights: -15, shadows: 9, blacks: -3 },
+      color: { vibrance: 5, saturation: -2 },
+      hsl: { red: { s: 4, l: 3 }, orange: { s: -4 }, green: { s: 5 } },
+      detail: { texture: 7, sharpening: 4 },
     },
   ),
   preset(
@@ -147,11 +150,11 @@ export const presets = [
     '잔과 원목 테이블에 시선 집중',
     'Frame the cup against natural wood',
     {
-      light: { shadows: 15, blacks: -6 },
-      color: { temperature: 8, tint: 4 },
-      hsl: { orange: { l: 8, s: 12 }, yellow: { s: -15 } },
-      colorGrading: { midtones: { hue: 36, sat: 9 } },
-      effects: { vignette: { amount: -16 } },
+      light: { contrast: 4, highlights: -14, shadows: 8, blacks: -4 },
+      color: { temperature: 5, tint: 2, saturation: -4 },
+      hsl: { orange: { l: 3, s: -3 }, yellow: { s: -9 } },
+      colorGrading: { midtones: { hue: 36, sat: 5 } },
+      effects: { vignette: { amount: -8 } },
     },
   ),
   preset(
@@ -166,10 +169,10 @@ export const presets = [
     '부드러운 크림과 과일의 대비',
     'Balance fruit against soft cream',
     {
-      light: { exposure: 0.22, contrast: -17, highlights: -42, shadows: 24 },
-      color: { vibrance: 16, saturation: -10, tint: 4 },
-      detail: { clarity: -9 },
-      hsl: { magenta: { l: 14 }, red: { l: 10 } },
+      light: { exposure: 0.14, contrast: -4, highlights: -18, shadows: 12, whites: 3 },
+      color: { vibrance: 4, saturation: -8, tint: 3 },
+      detail: { clarity: -4 },
+      hsl: { magenta: { l: 6 }, red: { l: 5 } },
     },
   ),
   preset(
@@ -184,10 +187,10 @@ export const presets = [
     '역광에서도 피부톤을 자연스럽게',
     'Preserve skin tone against the sun',
     {
-      light: { shadows: 49, highlights: -34, contrast: -11 },
-      color: { temperature: 5, tint: 2 },
-      hsl: { orange: { l: 9, s: -4 } },
-      detail: { texture: -5, clarity: -4 },
+      light: { exposure: 0.14, shadows: 25, highlights: -23, contrast: -2, blacks: -2 },
+      color: { temperature: 3, tint: 2, saturation: -3 },
+      hsl: { orange: { l: 5, s: -4 }, red: { s: -3 } },
+      detail: { texture: -3, clarity: -2 },
     },
   ),
   preset(
@@ -202,10 +205,10 @@ export const presets = [
     '밤거리의 깊은 검정 유지',
     'Maintain deep blacks in city streets',
     {
-      light: { highlights: -35, shadows: -10, contrast: 10 },
-      color: { vibrance: 15 },
-      colorGrading: { shadows: { hue: 210, sat: 11 }, highlights: { hue: 38, sat: 8 } },
-      detail: { dehaze: 8 },
+      light: { highlights: -24, shadows: 5, contrast: 6, blacks: -3 },
+      color: { saturation: -4, vibrance: 4 },
+      colorGrading: { shadows: { hue: 210, sat: 7 }, highlights: { hue: 38, sat: 5 } },
+      detail: { dehaze: 3 },
     },
   ),
   preset(
@@ -220,10 +223,10 @@ export const presets = [
     '해변 물빛과 흰 파도 구분',
     'Separate turquoise shallows from white surf',
     {
-      light: { highlights: -28, whites: 9 },
-      color: { temperature: -4, vibrance: 14 },
-      hsl: { aqua: { s: 24, l: 12 }, blue: { h: -24, s: 10 }, green: { s: -14 } },
-      detail: { dehaze: 12, clarity: 6 },
+      light: { highlights: -17, whites: 5, contrast: 6, shadows: 6, blacks: -3 },
+      color: { temperature: -2, vibrance: 4, saturation: -4 },
+      hsl: { aqua: { s: 3, l: 4 }, blue: { h: -6, s: -6, l: 2 }, green: { s: -8 } },
+      detail: { dehaze: 4, clarity: 3 },
     },
   ),
   preset(
@@ -238,11 +241,11 @@ export const presets = [
     '다큐멘터리 느낌의 거리 스냅',
     'Create understated documentary tones',
     {
-      light: { contrast: 16, highlights: -17, blacks: -8 },
-      color: { saturation: -17 },
-      hsl: { green: { s: -27 }, blue: { s: -17, h: 10 } },
-      colorGrading: { shadows: { hue: 205, sat: 8 } },
-      effects: { grain: { amount: 19 } },
+      light: { contrast: 9, highlights: -14, shadows: 5, blacks: -5 },
+      color: { saturation: -11 },
+      hsl: { green: { s: -13 }, blue: { s: -9, h: 4 } },
+      colorGrading: { shadows: { hue: 205, sat: 5 } },
+      effects: { grain: { amount: 11 } },
     },
   ),
   preset(
@@ -257,8 +260,8 @@ export const presets = [
     '실물 색을 유지하며 라벨을 읽기 쉽게',
     'Keep colors faithful and labels readable',
     {
-      light: { highlights: -10, shadows: 10, whites: 5 },
-      detail: { texture: 10, sharpening: 10, clarity: 4 },
+      light: { highlights: -12, shadows: 7, whites: 4, contrast: 3, blacks: -2 },
+      detail: { texture: 6, sharpening: 6, clarity: 2 },
     },
   ),
 ];
@@ -299,3 +302,5 @@ export function searchCatalog({
     },
   );
 }
+
+export * from './references.js';

@@ -4,12 +4,12 @@ Start from a catalog recipe, inspect neutral objects and skin, and adapt to the 
 
 | Preset ID | Intended result | Adjust for the scene |
 | --- | --- | --- |
-| cafe-clean-white | 밝고 깨끗한 카페 | Ease contrast, open table shadows, lower yellow saturation by 25–40 only under warm lights. Preserve cream detail. |
-| food-appetizing-warm | 따뜻한 브런치와 한식 | Cool white plates slightly. Protect orange and red, add texture 8–12. Check red sauce for channel clipping. |
-| film-kodak-portra | 부드러운 필름 스냅 | Lift the black endpoint slightly, roll off highlights, warm midtones and keep grain subtle. Check faces. |
-| travel-fuji-fresh | 맑은 여행 사진 | Restrain fluorescent greens and move sky toward cyan. Keep clouds white and sea gradients smooth. |
+| cafe-clean-white | 밝고 깨끗한 카페 | Ease contrast, open table shadows, lower yellow saturation by 10–18 only under warm lights. Preserve cream detail. |
+| food-appetizing-warm | 따뜻한 브런치와 한식 | Cool white plates slightly. Protect orange and red, add texture 4–7. Check red sauce for channel clipping. |
+| film-kodak-portra | 부드러운 필름 스냅 | Anchor the black endpoint and soften deep midtones, roll off highlights, warm midtones and keep grain subtle. Check faces. |
+| travel-fuji-fresh | 맑은 여행 사진 | Restrain fluorescent greens and preserve blue sky. Keep clouds white and sea gradients smooth. |
 
-Backlight can benefit from shadows +40 to +60, highlights −20 to −40 and contrast −10. Stop before halos appear. For night signs try highlights −35 and shadows −10 to avoid revealing noise. Product reviews need neutral color, softer reflections and legible labels. Start with texture and sharpening near +10.
+Backlight can benefit from shadows +15 to +25, highlights −15 to −25 and contrast −2. Stop before halos appear. For night signs try highlights −24 and shadows +5 to avoid revealing noise. Product reviews need neutral color, softer reflections and legible labels. Start with texture and sharpening near +6.
 
 ## SmartEditor ONE export profile
 

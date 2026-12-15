@@ -6,12 +6,14 @@ export interface ExportJob {
   recipe: Recipe;
   cube?: string;
   subjectMask?: SubjectMask;
+  depthMap?: SubjectMask;
 }
-self.onmessage = ({ data: { pixels, recipe, cube, subjectMask } }: MessageEvent<ExportJob>) => {
+self.onmessage = ({ data: { pixels, recipe, cube, subjectMask, depthMap } }: MessageEvent<ExportJob>) => {
   try {
     const image = applyRecipeToImageData(pixels, recipe, {
       lut: cube ? parseCubeLut(cube) : undefined,
       subjectMask,
+      depthMap,
     });
     self.postMessage({ image }, { transfer: [image.data.buffer] });
   } catch (error) {

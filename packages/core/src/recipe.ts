@@ -45,12 +45,18 @@ const focus = z
     mode: z.enum(focusModes).default('off'),
     amount: percent.default(0),
     feather: percent.default(35),
-    focalRange: percent.default(24),
+    focalRange: percent.default(36),
     focusDepth: unit.nullable().default(null),
-    bokeh: percent.default(35),
+    bokeh: percent.default(22),
     center: z.tuple([unit, unit]).default((): [number, number] => [0.5, 0.5]),
     radius: range(0.08, 0.85).default(0.36),
     invert: z.boolean().default(false),
+    depthRef: z
+      .string()
+      .regex(/^depth-[a-zA-Z0-9_-]+$/)
+      .max(200)
+      .nullable()
+      .default(null),
     maskRef: z
       .string()
       .min(1)

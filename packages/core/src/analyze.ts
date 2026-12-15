@@ -80,13 +80,13 @@ export function analyzeRgbaBuffer(
     color: RecipePatch['color'] = {};
   const starterDelta: RecipePatch = { light, color };
   if (sceneHint === 'night') {
-    Object.assign(light, { highlights: -35, shadows: -10, contrast: 10 });
+    Object.assign(light, { highlights: -24, shadows: 0, contrast: 6 });
     diagnosis.push({
       ko: '간판은 밝고 주변은 어두워요. 그림자 노이즈가 드러나지 않게 밝은 부분을 낮춰보세요.',
       en: 'Bright signs stand out against deep shadows. Lower highlights and avoid lifting noise.',
     });
   } else if (sceneHint === 'backlit') {
-    Object.assign(light, { shadows: 48, highlights: -32, contrast: -10 });
+    Object.assign(light, { shadows: 25, highlights: -22, contrast: -2 });
     diagnosis.push({
       ko: '명암 차이가 커요. 밝은 배경을 누르고 그림자를 열어보세요.',
       en: 'High contrast. Lift shadows and soften the bright background.',
@@ -94,8 +94,8 @@ export function analyzeRgbaBuffer(
   } else if (sceneHint === 'dark' || sceneHint === 'overexposed') {
     const under = sceneHint === 'dark';
     light.exposure = clamp(Math.round(Math.log2(0.5 / Math.max(0.01, meanLuminance)) * 100) / 100, -1, 1);
-    if (under) light.shadows = 28;
-    else light.highlights = -38;
+    if (under) light.shadows = 18;
+    else light.highlights = -24;
     diagnosis.push(
       under
         ? {
@@ -117,11 +117,11 @@ export function analyzeRgbaBuffer(
     });
   }
   if (colorCast.yellow > 10) {
-    color.temperature = -8;
+    color.temperature = -4;
     color.tint = 3;
-    light.shadows ??= 25;
-    light.highlights ??= -30;
-    starterDelta.hsl = { yellow: { s: -30 }, orange: { s: 16 }, red: { s: 10 } };
+    light.shadows ??= 12;
+    light.highlights ??= -16;
+    starterDelta.hsl = { yellow: { s: -14 } };
     diagnosis.push({
       ko: '노란기가 강해요. 주황과 빨강은 살리고 노랑 채도만 낮춰보세요.',
       en: 'Yellow cast. Reduce yellow saturation while protecting oranges and reds.',

@@ -6,6 +6,7 @@ export function encodeRecipe(recipe: Recipe) {
   const defaults = createDefaultRecipe();
   const portableRecipe = validateRecipe(recipe);
   portableRecipe.effects.focus.maskRef = null;
+  portableRecipe.effects.focus.depthRef = null;
   // Keep arrays and changed groups intact, omitting unchanged v1 defaults.
   const patch = Object.fromEntries(
     Object.entries(portableRecipe).filter(

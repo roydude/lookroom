@@ -11,7 +11,7 @@ const masks = new Map<string, SubjectMask>();
 type Job =
   | { ref: string; mask?: SubjectMask }
   | { source: Blob | ImageData }
-  | { recipe: Recipe; edge: number; cube?: string; overlay?: boolean };
+  | { recipe: Recipe; depthRef?: string | null; edge: number; cube?: string; overlay?: boolean };
 self.onmessage = async ({ data }: MessageEvent<Job>) => {
   try {
     if ('ref' in data) {
@@ -40,14 +40,16 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
     if (!images.has(edge)) images.set(edge, downscaleImageData(images.get(0)!, edge));
     const source = images.get(edge)!;
     const subjectMask = masks.get(recipe.effects.focus.maskRef ?? '');
+    const depthMap = masks.get(data.depthRef ?? recipe.effects.focus.depthRef ?? '');
     const image = applyRecipeToImageData(source, recipe, {
       lut: name ? luts.get(name) : undefined,
       subjectMask,
+      depthMap,
     });
     let overlay: ImageData | undefined;
     const transfer = [image.data.buffer];
     if (data.overlay) {
-      const coverage = focusBlurMap(source.width, source.height, recipe, subjectMask);
+      const coverage = focusBlurMap(source.width, source.height, recipe, subjectMask, depthMap);
       overlay = new ImageData(image.width, image.height);
       for (let p = 0; p < coverage.length; p++) {
         overlay.data[4 * p] = 245;

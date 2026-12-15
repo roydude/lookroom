@@ -161,16 +161,16 @@ export function createLocalStudioAdapter(base = ''): StudioAdapter {
         const recipe = input.recipe ?? state.variants.find((v) => v.id === photo.activeVariantId)?.recipe;
         if (!recipe?.amount) continue;
         const f = recipeForPhoto(recipe, photo.id).effects.focus;
-        if (!f.amount || !f.maskRef?.startsWith('depth-') || (f.mode !== 'subject' && f.mode !== 'depth'))
-          continue;
-        if ((await this.loadSubjectMask!(f.maskRef)) || !(await packInstalled())) continue;
+        const ref = f.depthRef ?? (f.maskRef?.startsWith('vision-') ? 'depth-' + photo.id : f.maskRef);
+        if (!f.amount || !ref?.startsWith('depth-') || (f.mode !== 'subject' && f.mode !== 'depth')) continue;
+        if ((await this.loadSubjectMask!(ref)) || !(await packInstalled())) continue;
         const png = await extractDepth(
           await this.loadProxy(photo.id),
           false,
           () => {},
           new AbortController().signal,
         );
-        await this.saveSubjectMask!(f.maskRef, png);
+        await this.saveSubjectMask!(ref, png);
       }
       return json('export', input);
     },

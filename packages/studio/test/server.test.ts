@@ -841,6 +841,45 @@ it.skipIf(!chrome || process.platform !== 'darwin')(
           expect(await controls.getByText('다운로드 후 적용').count()).toBe(0);
           await controls.getByText('깊이', { exact: true }).click();
           await controls.getByText('다운로드 후 적용').waitFor({ timeout: 5000 });
+          // Simulate a cached Depth Anything PNG at a different resolution from
+          // the actual Vision matte. The renderer must use both after a retap.
+          const depthRef = 'depth-' + state.activePhotoId;
+          const gradient = await page.evaluate(() => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 1;
+            const ctx = canvas.getContext('2d')!;
+            for (let x = 0; x < 256; x++) {
+              ctx.fillStyle = 'rgb(' + [x, x, x].join(',') + ')';
+              ctx.fillRect(x, 0, 1, 1);
+            }
+            return canvas.toDataURL().split(',')[1];
+          });
+          await adapter.saveSubjectMask!(
+            depthRef,
+            new Blob([Uint8Array.from(Buffer.from(gradient, 'base64'))], { type: 'image/png' }),
+          );
+          await controls.getByText('피사체', { exact: true }).click();
+          await expect
+            .poll(getFocus, { timeout: 6000 })
+            .toMatchObject({ mode: 'subject', maskRef: next, depthRef, amount: 26 });
+          const matte = await decodeImageFile(join(cwd, '.lookroom', 'masks', next + '.png'));
+          const proxy = (await adapter.loadProxy(state.activePhotoId!)) as Blob;
+          const proxyPath = join(cwd, 'proxy.png');
+          await writeFile(proxyPath, new Uint8Array(await proxy.arrayBuffer()));
+          const raw = await decodeImageFile(proxyPath);
+          const recipe = (await adapter.loadState()).variants[0].recipe;
+          const expected = renderRgba8(raw.data, raw.width, raw.height, recipe, {
+            subjectMask: {
+              width: matte.width,
+              height: matte.height,
+              data: matte.data.filter((_, i) => i % 4 === 0),
+            },
+            depthMap: { width: 256, height: 1, data: Uint8Array.from({ length: 256 }, (_, x) => x) },
+          });
+          const hash = createHash('sha256').update(expected.data).digest('hex');
+          await expect.poll(() => previewHash(page), { timeout: 6000 }).toBe(hash);
+          expect(requests.some((url) => /subject\.worker|huggingface\.co/.test(url))).toBe(false);
         } finally {
           await browser.close();
         }
