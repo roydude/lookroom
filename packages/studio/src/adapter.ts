@@ -2,6 +2,7 @@ import type {
   AddVariant,
   CommandResponse,
   AgentStatus,
+  HistoryItem,
   CatalogEntry,
   ExportRequest,
   ManifestItem,
@@ -21,6 +22,7 @@ export interface StudioAdapter {
   loadShortcuts?(): Promise<ShortcutDictionary>;
   updateShortcuts?(input: ShortcutUpdate): Promise<ShortcutDictionary>;
   loadState(): StateResult;
+  loadHistory?(): Promise<HistoryItem[]>;
   loadCatalog(): Promise<CatalogEntry[]>;
   loadProxy(id: string): Promise<Blob | ImageData>;
   loadThumbnail(id: string): Promise<Blob>;
@@ -30,7 +32,7 @@ export interface StudioAdapter {
   deleteVariant(id: string): StateResult;
   updateVariant(id: string, input: UpdateVariant): StateResult;
   syncTone(syncExposure: boolean): StateResult;
-  history(action: 'undo' | 'redo'): StateResult;
+  history(action: 'undo' | 'redo', uiCommandId?: string): StateResult;
   exportPhotos(input: ExportRequest): Promise<{ manifest: ManifestItem[] }>;
   importRecipe(format: Format, content: string, name: string): Promise<Recipe>;
   saveRecipe(format: Format, recipe: Recipe): Promise<string>;
@@ -61,6 +63,7 @@ export function createLocalStudioAdapter(base = ''): StudioAdapter {
   const loadState = (): StateResult => json('state');
   return {
     loadState,
+    loadHistory: async () => (await json('history')).items,
     agentStatus: () => json('agent/status'),
     runCommand: (input) => json('agent/command', input),
     loadShortcuts: () => json('shortcuts'),
@@ -114,7 +117,7 @@ export function createLocalStudioAdapter(base = ''): StudioAdapter {
       });
     },
     syncTone: (syncExposure) => json('sync-tone', { syncExposure }),
-    history: (action) => json('history/' + action, {}),
+    history: (action, uiCommandId) => json('history/' + action, { uiCommandId }),
     exportPhotos: (input) => json('export', input),
     importRecipe: async (format, content, name) =>
       (await json('convert/' + format, { content, name })).recipe,

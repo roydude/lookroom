@@ -31,11 +31,15 @@ channels.forEach((c, i) => {
   labels['hsl.' + c + '.h'] = [ko + ' 색상', en + ' Hue'];
   labels['hsl.' + c + '.l'] = [ko + ' 밝기', en + ' Lightness'];
 });
-export function summarizeRecipeChips(recipe: Recipe, locale: 'ko' | 'en' = 'ko') {
+export function summarizeRecipeChips(
+  recipe: Recipe,
+  locale: 'ko' | 'en' = 'ko',
+  before = createDefaultRecipe(),
+) {
   const en = locale === 'en',
     i = en ? 1 : 0,
     items: { text: string; score: number }[] = [];
-  for (const { path, after } of diffRecipes(createDefaultRecipe(), recipe)) {
+  for (const { path, after } of diffRecipes(before, recipe)) {
     const [group, k, part] = path.split('.');
     if (group === 'curves') {
       items.push({

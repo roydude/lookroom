@@ -67,7 +67,25 @@ export interface Edit {
   after: Variant | null;
   changes: Change[];
 }
+export interface HistoryItem {
+  id: string;
+  /** ISO 8601, in UTC. */
+  timestamp: string;
+  actor: string;
+  action: 'edit' | 'undo' | 'redo' | 'begin';
+  label: string;
+  labelEn?: string;
+  chips?: string[];
+  chipsEn?: string[];
+  variantName?: string;
+  photoName?: string;
+  undone?: boolean;
+}
 export interface RecordEntry {
+  summary?: string;
+  summaryEn?: string;
+  /** Transient UI-only edits never enter the recipe undo/redo stacks. */
+  uiCommandId?: string;
   usageId?: string;
   actor: string;
   timestamp: string;
@@ -77,6 +95,106 @@ export interface RecordEntry {
   afterSelection: Selection;
   beforeBindings: Record<string, string | null>;
   afterBindings: Record<string, string | null>;
+}
+export type HistoryMetadata = Pick<RecordEntry, 'actor' | 'summary' | 'summaryEn' | 'uiCommandId'>;
+// Keep custom names verbatim. A built-in command can still be understood
+// when the user changes the display language after applying it.
+function commandLabelEn(result: AgentCommandResult) {
+  if (result.summaryEn || result.shortcutId || !/[가-힣]/.test(result.summary)) return result.summaryEn;
+  if (result.createVariants)
+    return `Added ${result.createVariants.length} look${result.createVariants.length === 1 ? '' : 's'}`;
+  if (result.recipePatch || result.applyPreset) return;
+  if (result.syncTone !== undefined) return 'Synced tone';
+  if (result.uiActions?.length !== 1) return;
+  const action = result.uiActions[0];
+  switch (action.type) {
+    case 'theme':
+      return action.value === 'dark' ? 'Dark theme' : 'Light theme';
+    case 'compareMode':
+      return action.value === 'split' ? 'Split view' : 'Grid view';
+    case 'locale':
+      return action.value === 'en' ? 'English' : 'Korean';
+    case 'filmstrip':
+      return 'Filmstrip';
+    case 'safeGuide':
+      return 'Square guide';
+  }
+}
+export function commandHistory(
+  engine: string,
+  result: AgentCommandResult,
+  changed: boolean,
+  id: string,
+): HistoryMetadata {
+  const transient =
+    !changed &&
+    result.uiActions?.some(
+      (a) => a.type === 'theme' || a.type === 'locale' || a.type === 'filmstrip' || a.type === 'safeGuide',
+    );
+  return {
+    actor: engine === 'local' ? 'instant' : 'agent',
+    summary: result.summary,
+    summaryEn: commandLabelEn(result),
+    uiCommandId: transient ? id : undefined,
+  };
+}
+
+type HistoryEvent = HistoryMetadata & {
+  timestamp: string;
+  action: RecordEntry['action'];
+  edits: Pick<Edit, 'before' | 'after'>[];
+};
+function historyLabels({ action, edits }: HistoryEvent) {
+  if (action === 'begin') return ['기록 시작', 'History checkpoint'];
+  if (action === 'undo') return ['실행 취소', 'Undo'];
+  if (action === 'redo') return ['다시 실행', 'Redo'];
+  if (edits.length > 1) {
+    const photos = new Set(edits.map((e) => (e.after ?? e.before)?.photoId));
+    if (photos.size > 1) return [`사진 ${photos.size}장 보정`, `Edited ${photos.size} photos`];
+    return [`보정안 ${edits.length}개 추가`, `Added ${edits.length} looks`];
+  }
+  const first = edits[0];
+  if (!first) return ['보기 변경', 'Changed view'];
+  if (!first.after) return ['보정안 삭제', 'Deleted look'];
+  if (!first.before) return ['보정안 추가', 'Added look'];
+  if (first.before.name !== first.after.name) return ['보정안 이름 변경', 'Renamed look'];
+  return ['보정값 변경', 'Adjusted look'];
+}
+
+/** Display only fields changed in this edit, including resets to neutral values. */
+export function formatHistoryItem(
+  id: string,
+  event: HistoryEvent,
+  photos: Photo[],
+  activePhotoId: string | null,
+  undone = false,
+): HistoryItem {
+  const { action, actor, timestamp, summary, summaryEn, edits } = event;
+  const { before, after } = edits[0] ?? {};
+  const variant = after ?? before;
+  const photo = photos.find((p) => p.id === (variant?.photoId ?? activePhotoId));
+  const chips = after ? summarizeRecipeChips(after.recipe, 'ko', before?.recipe) : [];
+  const chipsEn = after ? summarizeRecipeChips(after.recipe, 'en', before?.recipe) : [];
+  const [ko, en] = historyLabels(event);
+  const translated =
+    summary && chips.length === 1 && summary === chips[0]
+      ? chipsEn[0]
+      : summary && summary === after?.recipe.name
+        ? (after.recipe.nameEn ?? summary)
+        : summary;
+  return {
+    id,
+    timestamp,
+    actor,
+    action,
+    undone,
+    label: summary ?? ko,
+    labelEn: summaryEn ?? translated ?? en,
+    chips,
+    chipsEn,
+    photoName: photo?.name,
+    variantName: variant?.name,
+  };
 }
 type WithoutUrl<T> = T extends unknown ? Omit<T, 'url'> : never;
 export type CatalogEntry = WithoutUrl<CatalogItem> & { local?: boolean };
@@ -117,6 +235,7 @@ export type ClientMessage =
   | { type: 'selection'; selection: Partial<Selection> };
 type Endpoint<Body, Response = StudioState> = { body: Body; response: Response };
 export interface StudioApi {
+  'GET /api/history': Endpoint<never, { items: HistoryItem[] }>;
   'GET /api/agent/status': Endpoint<never, AgentStatus>;
   'POST /api/agent/command': Endpoint<CommandRequest, CommandResponse>;
   'GET /api/shortcuts': Endpoint<never, ShortcutDictionary>;
@@ -135,7 +254,7 @@ export interface StudioApi {
   'POST /api/export': Endpoint<ExportRequest, { manifest: ManifestItem[] }>;
   'POST /api/convert/xmp': Endpoint<ConvertRequest, { recipe: Recipe } | { content: string }>;
   'POST /api/convert/cube': Endpoint<ConvertRequest, { recipe: Recipe } | { content: string }>;
-  'POST /api/history/undo': Endpoint<unknown>;
+  'POST /api/history/undo': Endpoint<{ uiCommandId?: string }>;
   'POST /api/history/redo': Endpoint<unknown>;
 }
 
@@ -145,6 +264,7 @@ export interface AgentStatus {
   active: 'codex' | 'claude' | 'smart';
 }
 export interface CommandResponse {
+  uiCommandId?: string;
   state: StudioState;
   engine: string;
   summary: string;
@@ -229,6 +349,7 @@ export function commandResponse(
   canUndo: boolean,
   dictionary: ShortcutDictionary,
   id: string,
+  uiCommandId?: string,
 ): CommandResponse {
   const next =
     engine === 'local' && !result.shortcutId
@@ -249,6 +370,7 @@ export function commandResponse(
     uiActions: result.uiActions ?? [],
     exportPrefill: result.exportPrefill,
     dictionary: next,
+    uiCommandId,
     usageId: engine !== 'local' && next !== dictionary ? id : undefined,
   };
 }

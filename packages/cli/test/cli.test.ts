@@ -495,3 +495,76 @@ it('applies a preset, compound edits and tone sync as separate reversible comman
     await close();
   }
 });
+
+it('reports timestamped applied edits, changed values and abandoned undo branches', async () => {
+  const { api, run, close } = await commands();
+  try {
+    expect(await api('history')).toEqual({ items: [] });
+    await run('네이버 966');
+    expect(await api('history')).toEqual({ items: [] });
+    const instant = await run('노란기 -20');
+    const ref = instant.state.activeVariantId;
+    await api('variants/' + ref, { recipe: { light: { shadows: 18 } } }, 'PUT');
+    await api('variants/' + ref, { recipe: { light: { shadows: 0 } } }, 'PUT');
+    const { items } = await api('history');
+    expect(items).toHaveLength(3);
+    expect(items[2]).toMatchObject({
+      label: '노란기 -20',
+      labelEn: 'Yellow -20',
+      actor: 'instant',
+      action: 'edit',
+      undone: false,
+      photoName: 'a.jpg',
+      chips: ['노란기 -20'],
+      chipsEn: ['Yellow -20'],
+    });
+    expect(items[1]).toMatchObject({ actor: 'user', chips: ['그림자 +18'], chipsEn: ['Shadows +18'] });
+    expect(items[0]).toMatchObject({ actor: 'user', labelEn: 'Adjusted look', chips: ['그림자 0'] });
+    for (const item of items) expect(new Date(item.timestamp).toISOString()).toBe(item.timestamp);
+    await api('history/undo', {});
+    await api('history/undo', {});
+    const redone = await api('history/redo', {});
+    expect(redone.historyCount).toBe(6);
+    const replayed = (await api('history')).items;
+    expect(replayed[0]).toMatchObject({ action: 'redo', actor: 'user', chips: ['그림자 +18'] });
+    expect(replayed[3]).toMatchObject({ id: items[0].id, undone: true });
+    expect(replayed[4]).toMatchObject({ id: items[1].id, undone: false });
+    await run('성수동 브런치 4종');
+    await run('undo');
+    const branch = (await api('history')).items;
+    expect(branch[0]).toMatchObject({ actor: 'instant', action: 'undo' });
+    expect(branch[1]).toMatchObject({ actor: 'agent', action: 'edit', undone: true });
+    expect(branch[5]).toMatchObject({ id: items[0].id, undone: true });
+    expect(branch[6]).toMatchObject({ id: items[1].id, undone: false });
+  } finally {
+    await close();
+  }
+});
+
+it('tracks transient UI actions separately from undoable edits, checkpoints and the 50-item window', async () => {
+  const { api, run, close } = await commands();
+  try {
+    await run('대비 +10');
+    const theme = await run('dark');
+    expect(theme.uiCommandId).toBeTruthy();
+    await api('history/undo', { uiCommandId: theme.uiCommandId });
+    expect((await api('history')).items).toMatchObject([
+      { action: 'undo' },
+      { actor: 'instant', label: 'dark', undone: true },
+      { actor: 'instant', label: '대비 +10', undone: false },
+    ]);
+    await api('history/undo', {});
+    await run('filmstrip');
+    await api('history/redo', {});
+    expect((await api('history')).items.at(-1).undone).toBe(false);
+    for (let i = 0; i < 47; i++) await mutate(dir, () => [], 'codex', 'begin');
+    const { items } = await api('history');
+    expect(items).toHaveLength(50);
+    expect(items[0]).toMatchObject({ actor: 'codex', action: 'begin', labelEn: 'History checkpoint' });
+    expect(items.at(-1).action).toBe('undo');
+    expect(new Set(items.map((entry: { id: string }) => entry.id)).size).toBe(50);
+    expect((await api('history/undo', {})).variants).toHaveLength(0);
+  } finally {
+    await close();
+  }
+});

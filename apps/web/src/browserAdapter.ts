@@ -1,6 +1,14 @@
-import { commandResponse, planCommand, withoutVariant } from '@lookroom/studio';
+import {
+  commandHistory,
+  formatHistoryItem,
+  commandResponse,
+  planCommand,
+  withoutVariant,
+} from '@lookroom/studio';
 import type {
   StudioAdapter,
+  HistoryItem,
+  HistoryMetadata,
   CommandResponse,
   StudioState,
   Variant,
@@ -76,12 +84,44 @@ function bind(state: StudioState, selection: Partial<Selection>): StudioState {
   return next;
 }
 
-type Snapshot = { state: StudioState; usageId?: string };
+type Snapshot = { state: StudioState; usageId?: string; eventId: string };
+type HistoryEvent = HistoryMetadata & { action?: 'undo' | 'redo'; targetId?: string };
+
+// Variant updates are immutable, so unchanged variants keep the same reference.
+function timelineItem(before: StudioState, next: StudioState, event: HistoryEvent) {
+  const old = new Map(before.variants.map((v) => [v.id, v]));
+  const edits: { before: Variant | null; after: Variant | null }[] = [];
+  for (const v of next.variants) {
+    const previous = old.get(v.id);
+    if (previous !== v) edits.push({ before: previous ?? null, after: v });
+    old.delete(v.id);
+  }
+  for (const previous of old.values()) edits.push({ before: previous, after: null });
+  const added = next.photos.length - before.photos.length;
+  const metadata =
+    !event.action && added > 0
+      ? { summary: `사진 ${added}장 추가`, summaryEn: `Added ${added} photo${added === 1 ? '' : 's'}` }
+      : {};
+  return formatHistoryItem(
+    event.uiCommandId ?? uid(),
+    {
+      action: 'edit',
+      ...event,
+      ...metadata,
+      edits,
+      timestamp: new Date().toISOString(),
+    },
+    next.photos,
+    next.activePhotoId,
+  );
+}
 
 export class BrowserStudioAdapter implements StudioAdapter {
   readonly stripsMetadata = true;
   private state!: StudioState;
   private ready?: Promise<void>;
+  private timeline: HistoryItem[] = [];
+  private lastUiCommand?: Pick<CommandResponse, 'uiCommandId' | 'usageId'>;
   private past: Snapshot[] = [];
   private future: Snapshot[] = [];
   private dictionary: ShortcutDictionary = { shortcuts: [], usage: [] };
@@ -138,17 +178,41 @@ export class BrowserStudioAdapter implements StudioAdapter {
     }));
     return this.state;
   }
+  async loadHistory() {
+    await this.loadState();
+    return this.timeline;
+  }
   private async commit(
     next: StudioState,
     record = true,
     assets: Record<string, Asset> = {},
     command?: Pick<CommandResponse, 'dictionary' | 'usageId'>,
+    event?: HistoryEvent,
   ) {
-    if (record) {
-      this.past = [...this.past.slice(-49), { state: this.state, usageId: command?.usageId }];
-      this.future = [];
+    if (record || event) {
+      const item = timelineItem(this.state, next, event ?? { actor: 'user' });
+      if (record) {
+        this.past = [
+          ...this.past.slice(-49),
+          { state: this.state, usageId: command?.usageId, eventId: item.id },
+        ];
+        this.future = [];
+      }
+      if (event?.targetId) {
+        this.timeline = this.timeline.map((entry) =>
+          entry.id === event.targetId ? { ...entry, undone: event.action === 'undo' } : entry,
+        );
+      }
+      this.lastUiCommand = event?.uiCommandId
+        ? { uiCommandId: event.uiCommandId, usageId: command?.usageId }
+        : undefined;
+      this.timeline = [item, ...this.timeline.slice(0, 49)];
     }
-    this.state = { ...next, revision: this.state.revision + 1, historyCount: this.past.length };
+    this.state = {
+      ...next,
+      revision: this.state.revision + 1,
+      historyCount: this.state.historyCount + (record || event ? 1 : 0),
+    };
     const changed = command && command.dictionary !== this.dictionary;
     if (changed) this.dictionary = command.dictionary;
     await this.store.write({
@@ -158,16 +222,25 @@ export class BrowserStudioAdapter implements StudioAdapter {
     });
     return this.state;
   }
-  async history(action: 'undo' | 'redo') {
+  async history(action: 'undo' | 'redo', uiCommandId?: string, actor = 'user') {
+    if (uiCommandId) {
+      if (action !== 'undo' || this.lastUiCommand?.uiCommandId !== uiCommandId)
+        throw Error('Unknown UI command');
+      const { usageId } = this.lastUiCommand;
+      const undo = usageId
+        ? { dictionary: updateDictionary(this.dictionary, { action: 'undo', usageId }, uid()) }
+        : undefined;
+      return this.commit(this.state, false, {}, undo, { actor, action, targetId: uiCommandId });
+    }
     const [from, to] = action === 'undo' ? [this.past, this.future] : [this.future, this.past];
     const next = from.pop();
     if (!next) return this.state;
-    to.push({ state: this.state });
+    to.push({ state: this.state, eventId: next.eventId });
     const undo =
       action === 'undo' && next.usageId
         ? { dictionary: updateDictionary(this.dictionary, { action: 'undo', usageId: next.usageId }, uid()) }
         : undefined;
-    return this.commit(next.state, false, {}, undo);
+    return this.commit(next.state, false, {}, undo, { actor, action, targetId: next.eventId });
   }
   async loadShortcuts() {
     await this.loadState();
@@ -215,10 +288,22 @@ export class BrowserStudioAdapter implements StudioAdapter {
     }
     if (this.state.revision !== before.revision) throw Error('Stale command revision');
     plan ??= planFor(result);
-    const state = plan.history ? await this.history(plan.history) : plan.state;
+    const id = uid();
+    const meta = commandHistory(engine, result, plan.changed, id);
+    const state = plan.history ? await this.history(plan.history, undefined, meta.actor) : plan.state;
     if (plan.history && state === before) throw Error('Nothing to ' + plan.history);
-    const response = commandResponse(state, result, request, engine, plan.changed, this.dictionary, uid());
-    if (plan.changed) response.state = await this.commit(state, true, {}, response);
+    const response = commandResponse(
+      state,
+      result,
+      request,
+      engine,
+      plan.changed,
+      this.dictionary,
+      id,
+      meta.uiCommandId,
+    );
+    if (plan.changed || meta.uiCommandId)
+      response.state = await this.commit(state, plan.changed, {}, response, meta);
     else if (response.dictionary !== this.dictionary) {
       this.dictionary = response.dictionary;
       await this.store.write({ shortcuts: this.dictionary });

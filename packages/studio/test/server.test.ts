@@ -239,3 +239,153 @@ it.skipIf(!chrome)(
   },
   30000,
 );
+
+it.skipIf(!chrome)(
+  'keeps the command dock undimmed, reports progress and refreshes history on undo',
+  async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'lookroom-history-'));
+    try {
+      await copyFile(
+        new URL('../../../docs/assets/before-after-ui-reference.jpg', import.meta.url),
+        join(cwd, 'sample.jpg'),
+      );
+      expect(await runCli(['init', '--cwd', cwd], { stdout: () => {}, stderr: console.error })).toBe(0);
+      const server = await createStudioServer({ cwd, port: 0, agentPath: '' });
+      try {
+        const browser = await chromium.launch({ executablePath: chrome });
+        try {
+          const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+          page.setDefaultTimeout(6000);
+          const errors: Error[] = [];
+          page.on('pageerror', (e) => errors.push(e));
+          await page.goto(server.url);
+          const frame = page.locator('.lr-frame');
+          const dock = page.locator('main .lr-command');
+          const input = dock.getByRole('textbox', { name: '명령', exact: true });
+          const history = page.getByRole('dialog', { name: '적용된 기록' });
+          const trigger = page.locator('.lr-history-trigger');
+          const toast = page.locator('.lr-command-toast');
+          await frame.waitFor();
+          await trigger.click();
+          await history.getByText('아직 적용한 기록이 없어요.', { exact: false }).waitFor();
+          await page.keyboard.press('Escape');
+          await history.waitFor({ state: 'hidden' });
+          const photo = await frame.boundingBox();
+          const clip = {
+            x: Math.round(photo!.x + photo!.width * 0.25),
+            y: Math.round(photo!.y + photo!.height * 0.25),
+            width: 60,
+            height: 40,
+          };
+          const pixels = await page.screenshot({ clip });
+          await page.keyboard.press('Meta+k');
+          await input.waitFor();
+          expect(await dock.evaluate((el) => getComputedStyle(el).animationName)).toBe('lr-cmd-enter');
+          await dock.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => {}));
+          expect(await page.locator(':modal').count()).toBe(0);
+          expect((await page.screenshot({ clip })).equals(pixels)).toBe(true);
+          const main = await page.locator('main').boundingBox();
+          const strip = await page.locator('.lr-strip').boundingBox();
+          const rect = await dock.boundingBox();
+          expect(rect!.width).toBe(600);
+          expect(Math.abs(rect!.x + rect!.width / 2 - main!.x - main!.width / 2)).toBeLessThan(1);
+          expect(strip!.y - rect!.y - rect!.height).toBeCloseTo(10, 0);
+          expect(rect!.y).toBeGreaterThan(main!.y + main!.height / 2);
+          const circle = async () => {
+            const button = dock.locator('.lr-prompt button');
+            const check = async () => {
+              const size = await button.boundingBox();
+              expect(size?.width).toBe(34);
+              expect(Math.abs(size!.width - size!.height)).toBeLessThanOrEqual(1);
+              expect(await button.evaluate((el) => getComputedStyle(el).padding)).toBe('0px');
+              expect(await button.evaluate((el) => getComputedStyle(el).borderRadius)).toBe('50%');
+            };
+            await check();
+            await button.hover();
+            await check();
+            await page.mouse.move(0, 0);
+            await button.focus();
+            await check();
+          };
+          await circle();
+          await input.fill('노란기 -20');
+          await circle();
+          await dock.locator('.lr-prompt button.lr-primary').click();
+          await toast.getByText('즉시 적용: 노란기 -20').waitFor();
+          await toast.locator('svg.lucide-check').waitFor();
+          expect(await toast.evaluate((el) => getComputedStyle(el).animationName)).toBe('lr-toast-enter');
+          await page.locator('.lr-applied .lr-frame').waitFor();
+          expect(await frame.evaluate((el) => getComputedStyle(el).animationName)).toBe('lr-applied-pulse');
+          expect(await trigger.innerText()).toBe('1');
+          await trigger.click();
+          const latest = history.locator('li').first();
+          await latest.getByText('즉시', { exact: true }).waitFor();
+          expect(await latest.locator('time').innerText()).toMatch(/^\d\d:\d\d:\d\d$/);
+          expect(await latest.locator('.lr-history-label').innerText()).toContain('노란기 -20');
+          await history.getByRole('button', { name: '실행 취소' }).click();
+          await history.locator('li[data-undone=true]').getByText('취소됨').waitFor();
+          expect(await latest.innerText()).toContain('실행 취소');
+          await history.getByRole('button', { name: '다시 실행' }).click();
+          await latest.getByText('다시 실행').waitFor();
+          expect(await history.locator('li[data-undone=true]').count()).toBe(0);
+          await page.keyboard.press('Control+k');
+          await history.waitFor({ state: 'hidden' });
+          await input.fill('성수동 브런치 4종');
+          let release!: () => void;
+          const gate = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          await page.route(
+            '**/api/agent/command',
+            async (route) => {
+              await gate;
+              await route.continue();
+            },
+            { times: 1 },
+          );
+          await input.press('Enter');
+          try {
+            await dock.getByText('입력됨').waitFor();
+            await dock.getByText('AI 분석 중').waitFor();
+            expect(await input.isDisabled()).toBe(true);
+            expect(await input.inputValue()).toBe('성수동 브런치 4종');
+            expect(
+              await dock.locator('.lr-spinner').evaluate((el) => getComputedStyle(el).animationName),
+            ).toBe('lr-cmd-spin');
+            expect(
+              await dock.locator('.lr-prompt').evaluate((el) => getComputedStyle(el).animationName),
+            ).toBe('lr-cmd-processing');
+          } finally {
+            release();
+          }
+          await dock.waitFor({ state: 'hidden' });
+          await toast.getByText('적용됨:', { exact: false }).waitFor();
+          await page.locator('.lr-applied .lr-survey').waitFor();
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          await page.setViewportSize({ width: 390, height: 844 });
+          await page.keyboard.press('Control+k');
+          await input.waitFor();
+          expect(await dock.evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
+          expect((await dock.boundingBox())?.width).toBe(362);
+          expect(
+            await input.evaluate((el) => {
+              const r = el.getBoundingClientRect();
+              return document.elementFromPoint(r.left + 3, r.top + r.height / 2) === el;
+            }),
+          ).toBe(true);
+          expect(await page.locator('header').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+          await page.mouse.click(12, 110);
+          await dock.waitFor({ state: 'hidden' });
+          expect(errors).toEqual([]);
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await server.close();
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+  30000,
+);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import type { CommandResponse, StudioState } from '@lookroom/cli/contract';
 import type { ExportPrefill, UiAction } from '@lookroom/core';
 import type { StudioAdapter } from './adapter.js';
@@ -24,18 +24,22 @@ type Options = Pick<ReturnType<typeof useWorkspace>, 'run' | 'state' | 'notify'>
 
 export function useCommand({ adapter, state, run, notify, locale, apply, openExport, closeExport }: Options) {
   const [open, show] = useState(false);
+  const [pending, setPending] = useState<{ prompt: string; ai: boolean }>();
   const [busy, wait] = useState(false);
   const [last, setLast] = useState<Receipt>();
+  const [visible, setVisible] = useState(false);
   const t = i18n[locale];
   useEffect(() => {
     if (!last) return;
-    const id = setTimeout(() => setLast(undefined), 10000);
+    const id = setTimeout(() => setVisible(false), 10000);
     return () => clearTimeout(id);
   }, [last]);
 
   async function reverse({ response, restore }: Receipt, current: StudioState) {
     const history = response.uiActions.find((action) => action.type === 'undo' || action.type === 'redo');
-    if (response.canUndo || history) {
+    if (response.uiCommandId) {
+      current = await adapter.history('undo', response.uiCommandId);
+    } else if (response.canUndo || history) {
       current = await adapter.history(history?.type === 'undo' ? 'redo' : 'undo');
     } else if (response.usageId) {
       await adapter.updateShortcuts?.({ action: 'undo', usageId: response.usageId });
@@ -45,11 +49,14 @@ export function useCommand({ adapter, state, run, notify, locale, apply, openExp
   }
 
   // Queue behind slider drafts. A retry must finish undo before it sends the original prompt.
-  function execute(prompt: string, previous?: Receipt, retry = false) {
+  function execute(prompt: string, previous?: Receipt, retry = false, instant = false) {
     if (!adapter.runCommand || !state || busy) return;
     const language = previous?.locale ?? locale;
     const request = adapter.runCommand.bind(adapter);
-    show(false);
+    if (!previous || retry) {
+      setPending({ prompt, ai: retry || !instant });
+      show(true);
+    }
     wait(true);
     setLast(undefined);
     if (previous) closeExport();
@@ -76,6 +83,8 @@ export function useCommand({ adapter, state, run, notify, locale, apply, openExp
           });
           return response.state;
         } finally {
+          setPending(undefined);
+          show(false);
           wait(false);
         }
       },
@@ -86,6 +95,7 @@ export function useCommand({ adapter, state, run, notify, locale, apply, openExp
         const inverses = response.uiActions.map(initial).reverse();
         if (response.exportPrefill || response.uiActions.some((a) => a.type === 'openExport'))
           openExport(response.exportPrefill ?? {});
+        setVisible(true);
         setLast({
           prompt,
           locale: language,
@@ -100,29 +110,32 @@ export function useCommand({ adapter, state, run, notify, locale, apply, openExp
   // Any subsequent edit (including an uncommitted slider draft) invalidates the undo target.
   const receipt = last && state === last.response.state ? last : undefined;
   const local = receipt?.response.engine === 'local';
-  const toast = busy ? (
-    <div className="lr-toast" role="status">
-      {t.analyzing}
-    </div>
-  ) : receipt ? (
-    <div className="lr-toast lr-command-toast" role="status">
-      <span>
-        {local && t.applied + ': '}
-        {receipt.response.engine === 'smart-fallback' && 'Local Smart: '}
-        {receipt.response.summary}
-      </span>
-      {(receipt.response.canUndo ||
-        receipt.response.uiActions.length > 0 ||
-        receipt.response.exportPrefill) && (
-        <button onClick={() => execute(receipt.prompt, receipt)}>{t.revert}</button>
-      )}
-      {local && <button onClick={() => execute(receipt.prompt, receipt, true)}>{t.retryAi}</button>}
-      <button title={t.close} onClick={() => setLast(undefined)}>
-        <X />
-      </button>
-    </div>
-  ) : null;
-  // A keyboard undo during the toast restores UI-only actions as well. Otherwise
+  const applied =
+    receipt &&
+    (receipt.response.canUndo || receipt.response.uiActions.length || receipt.response.exportPrefill)
+      ? receipt.response
+      : undefined;
+  const toast =
+    pending && !open ? (
+      <div className="lr-toast" role="status">
+        {pending.ai ? t.analyzing : t.applying}
+      </div>
+    ) : receipt && visible && !open ? (
+      <div className="lr-toast lr-command-toast" role="status">
+        {applied && <Check aria-hidden />}
+        <span title={receipt.response.summary}>
+          {applied && (local ? t.applied : t.appliedAi) + ': '}
+          {receipt.response.engine === 'smart-fallback' && 'Local Smart: '}
+          {receipt.response.summary}
+        </span>
+        {applied && <button onClick={() => execute(receipt.prompt, receipt)}>{t.revert}</button>}
+        {local && <button onClick={() => execute(receipt.prompt, receipt, true)}>{t.retryAi}</button>}
+        <button title={t.close} onClick={() => setVisible(false)}>
+          <X />
+        </button>
+      </div>
+    ) : null;
+  // Retain the latest UI undo target even when the notification times out. Otherwise
   // Cmd+Z after a theme switch could undo a previous, unrelated recipe edit.
   const undo =
     receipt &&
@@ -131,5 +144,15 @@ export function useCommand({ adapter, state, run, notify, locale, apply, openExp
     )
       ? () => execute(receipt.prompt, receipt)
       : undefined;
-  return { open, show, busy, execute, toast, undo, dismiss: () => setLast(undefined) };
+  return {
+    open,
+    show,
+    busy,
+    pending,
+    applied,
+    toast,
+    undo,
+    submit: (prompt: string, instant: boolean) => execute(prompt, undefined, false, instant),
+    dismiss: () => setVisible(false),
+  };
 }

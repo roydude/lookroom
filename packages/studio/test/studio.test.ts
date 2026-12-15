@@ -6,6 +6,8 @@ import { i18n, summary, variantName } from '../src/i18n.js';
 import { mood, nudge, shortcut, splitKey } from '../src/controls.js';
 import { Slider } from '../src/Slider.js';
 import { VariantMenu } from '../src/Compare.js';
+import { HistoryList, HistoryPopover } from '../src/History.js';
+import type { HistoryItem } from '@lookroom/cli/contract';
 import { createLocalStudioAdapter } from '../src/adapter.js';
 import { createStudioRenderer } from '../src/renderer.js';
 const base = createDefaultRecipe();
@@ -199,4 +201,75 @@ it('coalesces obsolete renders, refines the latest and reuses its LUT', async ()
   ]);
   renderer.dispose();
   expect(worker.terminate).toHaveBeenCalled();
+});
+
+it('renders local history times, actor labels, exact edit chips and undone indicators in both languages', async () => {
+  const timestamp = new Date(2026, 11, 15, 3, 5, 7).toISOString();
+  const items: HistoryItem[] = [
+    { id: '3', actor: 'user', action: 'undo', timestamp, label: '실행 취소', labelEn: 'Undo' },
+    {
+      id: '2',
+      actor: 'instant',
+      action: 'edit',
+      timestamp,
+      label: '노란기 줄이기',
+      labelEn: 'Less yellow',
+      chips: ['노란기 -20'],
+      chipsEn: ['Yellow -20'],
+      undone: true,
+    },
+    {
+      id: '1',
+      actor: 'codex',
+      action: 'edit',
+      timestamp,
+      label: '브런치',
+      chips: ['노출 +0.3'],
+      photoName: 'cafe.jpg',
+    },
+  ];
+  const fetch = vi.fn(async () => Response.json({ items }));
+  vi.stubGlobal('fetch', fetch);
+  const adapter = createLocalStudioAdapter();
+  expect(await adapter.loadHistory!()).toEqual(items);
+  expect(fetch).toHaveBeenCalledWith('/api/history', {});
+  for (const locale of ['ko', 'en'] as const) {
+    const t = i18n[locale];
+    const markup = renderToStaticMarkup(createElement(HistoryList, { locale, items }));
+    expect(markup).toContain(timestamp);
+    expect(markup.match(/>03:05:07<\/time>/g)).toHaveLength(3);
+    expect(markup.match(/data-undone="true"/g)).toHaveLength(1);
+    expect(markup).toContain(t.historyUndone);
+    expect(markup).toContain(t.historyYou);
+    expect(markup).toContain(t.historyInstant);
+    expect(markup).toContain('>AI<');
+    expect(markup).toContain('cafe.jpg');
+    expect(markup).toContain(locale === 'en' ? 'Yellow -20' : '노란기 -20');
+    expect(markup).toContain('노출 +0.3');
+    expect(markup).toContain(t.undo);
+    expect(markup.indexOf(t.undo)).toBeLessThan(
+      markup.indexOf(locale === 'en' ? 'Less yellow' : '노란기 줄이기'),
+    );
+    expect(renderToStaticMarkup(createElement(HistoryList, { locale, items: [] }))).toContain(t.historyEmpty);
+  }
+});
+it('keeps the history trigger compact and only shows it for adapters with history', () => {
+  const adapter = createLocalStudioAdapter();
+  const props = {
+    adapter,
+    locale: 'ko' as const,
+    commandOpen: false,
+    closeCommand: vi.fn(),
+    onHistory: vi.fn(),
+  };
+  const trigger = renderToStaticMarkup(createElement(HistoryPopover, props));
+  expect(trigger).toContain('aria-label="기록"');
+  expect(trigger).toContain('aria-haspopup="dialog"');
+  expect(trigger).toContain('aria-expanded="false"');
+  expect(trigger).not.toContain('role="dialog"');
+  expect(
+    renderToStaticMarkup(
+      createElement(HistoryPopover, { ...props, adapter: { ...adapter, loadHistory: undefined } }),
+    ),
+  ).toBe('');
 });

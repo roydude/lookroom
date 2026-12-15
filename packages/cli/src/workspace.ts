@@ -3,7 +3,7 @@ import { readFile, writeFile, rename, mkdir, readdir, appendFile, truncate, stat
 import { join, resolve, basename, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import lockfile from 'proper-lockfile';
-import { withoutVariant } from './contract.js';
+import { formatHistoryItem, withoutVariant } from './contract.js';
 import {
   createDefaultRecipe,
   diffRecipes,
@@ -138,7 +138,12 @@ export function changeShortcuts(root: string, change: DictionaryChange) {
     return after;
   });
 }
-type MutationResult = void | Edit[] | { edits: Edit[]; usageId?: string; shortcuts: DictionaryChange };
+type MutationResult =
+  | void
+  | Edit[]
+  | (Pick<RecordEntry, 'edits' | 'usageId' | 'summary' | 'summaryEn' | 'uiCommandId'> & {
+      shortcuts?: DictionaryChange;
+    });
 type Mutation = (s: StudioState) => MutationResult | Promise<MutationResult>;
 export async function mutate(
   root: string,
@@ -170,14 +175,17 @@ export async function mutate(
     const result = await fn(s);
     const command = result && !Array.isArray(result) ? result : undefined;
     const edits = Array.isArray(result) ? result : command?.edits;
-    const previous = command && (await readShortcuts(root));
-    const dictionary = previous && command?.shortcuts(previous);
+    const previous = command?.shortcuts && (await readShortcuts(root));
+    const dictionary = previous && command?.shortcuts?.(previous);
     s.revision++;
     const offset = (await stat(log(root))).size;
     if (edits) {
       const entry: RecordEntry = {
         actor,
         usageId: command?.usageId,
+        summary: command?.summary,
+        summaryEn: command?.summaryEn,
+        uiCommandId: command?.uiCommandId,
         action,
         timestamp: new Date().toISOString(),
         beforeSelection,
@@ -226,20 +234,81 @@ export async function initialize(root: string) {
     true,
   );
 }
-export function rewind(root: string, action: 'undo' | 'redo', actor: string, expectedRevision?: number) {
+// Replay the full log before applying the display limit. A new edit after undo
+// discards the redo branch but the abandoned edits must still look undone.
+function replay(entries: RecordEntry[]) {
+  const undo: RecordEntry[] = [],
+    redo: RecordEntry[] = [];
+  const undone = new Set<RecordEntry>();
+  const transient = new Map<string, RecordEntry>();
+  for (const entry of entries) {
+    if (entry.uiCommandId) {
+      if (entry.action === 'edit') transient.set(entry.uiCommandId, entry);
+      if (entry.action === 'undo') {
+        const target = transient.get(entry.uiCommandId);
+        if (target) undone.add(target);
+        transient.delete(entry.uiCommandId);
+      }
+      continue;
+    }
+    if (entry.action === 'edit') {
+      undo.push(entry);
+      redo.length = 0;
+    } else if (entry.action === 'undo' && undo.length) {
+      const target = undo.pop()!;
+      redo.push(target);
+      undone.add(target);
+    } else if (entry.action === 'redo' && redo.length) {
+      const target = redo.pop()!;
+      undo.push(target);
+      undone.delete(target);
+    }
+  }
+  return { undo, redo, undone, transient };
+}
+
+export function appliedHistory(root: string) {
+  return locked(root, async () => {
+    const [entries, state] = await Promise.all([history(root), readState(root)]);
+    const { undone } = replay(entries);
+    return entries
+      .slice(-50)
+      .reverse()
+      .map((entry, index) =>
+        formatHistoryItem(
+          String(entries.length - index),
+          entry,
+          state.photos,
+          entry.afterSelection.activePhotoId,
+          undone.has(entry),
+        ),
+      );
+  });
+}
+
+export function rewind(
+  root: string,
+  action: 'undo' | 'redo',
+  actor: string,
+  expectedRevision?: number,
+  uiCommandId?: string,
+) {
   return mutate(
     root,
     async (s) => {
       if (expectedRevision !== undefined && s.revision !== expectedRevision) throw Error('Workspace changed');
-      const undo: RecordEntry[] = [],
-        redo: RecordEntry[] = [];
-      for (const e of await history(root)) {
-        if (e.action === 'edit') {
-          undo.push(e);
-          redo.length = 0;
-        }
-        if (e.action === 'undo') redo.push(undo.pop()!);
-        if (e.action === 'redo') undo.push(redo.pop()!);
+      const entries = await history(root);
+      const { undo, redo, transient } = replay(entries);
+      if (uiCommandId) {
+        const entry = transient.get(uiCommandId);
+        if (action !== 'undo' || !entry || entry !== entries.at(-1)) throw Error('Unknown UI command');
+        const usageId = entry.usageId;
+        return {
+          edits: [],
+          uiCommandId,
+          shortcuts: (dictionary) =>
+            usageId ? updateDictionary(dictionary, { action: 'undo', usageId }, randomUUID()) : dictionary,
+        };
       }
       const reverse = action === 'undo';
       const e = (reverse ? undo : redo).at(-1);

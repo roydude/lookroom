@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowUp, LoaderCircle, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import {
   createDefaultRecipe,
   mergeRecipe,
@@ -58,11 +58,12 @@ type CommandProps = {
   recipe?: Recipe;
   grid: boolean;
   close(): void;
-  submit(prompt: string): void;
+  pending?: { prompt: string; ai: boolean };
+  submit(prompt: string, instant: boolean): void;
   children?: ReactNode;
 };
 
-export function CommandDialog({
+export function CommandDock({
   adapter,
   locale,
   catalog,
@@ -70,9 +71,10 @@ export function CommandDialog({
   grid,
   close,
   submit,
+  pending,
   children,
 }: CommandProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
   const [prompt, setPrompt] = useState('');
   const [agent, setAgent] = useState<AgentStatus['active']>();
   const [dictionary, setDictionary] = useState<ShortcutDictionary>({ shortcuts: [], usage: [] });
@@ -96,11 +98,28 @@ export function CommandDialog({
   ];
 
   useEffect(() => {
-    const node = dialog.current!;
-    node.showModal();
-    node.querySelector('input')?.focus();
-    return () => node.close();
+    dock.current?.querySelector('input')?.focus();
   }, []);
+  useEffect(() => {
+    function outside(e: PointerEvent) {
+      const target = e.target;
+      if (
+        target instanceof Element &&
+        !dock.current?.contains(target) &&
+        !target.closest('.lr-command-trigger')
+      )
+        close();
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) close();
+    }
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [close]);
   useEffect(() => {
     let live = true;
     adapter
@@ -147,18 +166,12 @@ export function CommandDialog({
   }
 
   function run(input: string) {
-    if (!busy && input.trim()) submit(input.trim());
+    if (!pending && !busy && input.trim()) {
+      submit(input.trim(), parseLocalCommand(input, { locale, catalog, shortcuts }).matched);
+    }
   }
   return (
-    <dialog
-      className="lr-command"
-      ref={dialog}
-      aria-label={t.command}
-      onCancel={close}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) close();
-      }}
-    >
+    <div role="dialog" className="lr-command" ref={dock} aria-label={t.command} aria-busy={!!pending}>
       <div>
         <form
           className="lr-prompt"
@@ -172,26 +185,34 @@ export function CommandDialog({
             autoComplete="off"
             maxLength={2000}
             aria-label={t.command}
-            value={prompt}
+            value={pending?.prompt ?? prompt}
+            disabled={!!pending}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault();
             }}
             placeholder={t.commandInput}
           />
-          {prompt.trim() && (
-            <span className="lr-route" data-instant={matched} role="status">
-              <span>{matched ? t.instant : t.agent}</span>
-              {!matched && agent && (
-                <span className="lr-provider">
-                  {{ codex: 'Codex', claude: 'Claude', smart: 'Local Smart' }[agent]}
-                </span>
-              )}
+          {pending ? (
+            <span className="lr-running" role="status">
+              <span>{t.received}</span>
+              <span>{pending.ai ? t.analyzing : t.applying}</span>
             </span>
+          ) : (
+            prompt.trim() && (
+              <span className="lr-route" data-instant={matched} role="status">
+                <span>{matched ? t.instant : t.agent}</span>
+                {!matched && agent && (
+                  <span className="lr-provider">
+                    {{ codex: 'Codex', claude: 'Claude', smart: 'Local Smart' }[agent]}
+                  </span>
+                )}
+              </span>
+            )
           )}
-          {prompt.trim() ? (
-            <button key="run" className="lr-primary" title={t.runCommand} disabled={busy}>
-              <ArrowUp />
+          {pending || prompt.trim() ? (
+            <button key="run" className="lr-primary" title={t.runCommand} disabled={busy || !!pending}>
+              {pending ? <LoaderCircle className="lr-spinner" aria-hidden /> : <ArrowUp />}
             </button>
           ) : (
             <button key="close" type="button" title={t.close} onClick={close}>
@@ -199,114 +220,118 @@ export function CommandDialog({
             </button>
           )}
         </form>
-        <div className="lr-wrap">
-          {suggestions.map((text) => (
-            <button key={text} title={text} disabled={busy} onClick={() => run(text)}>
-              <span>{text}</span>
-            </button>
-          ))}
-        </div>
-        {adapter.updateShortcuts && (
+        {!pending && (
           <>
-            {candidate && (
-              <div className="lr-promotion">
-                <span>{t.promote.replace('{phrase}', () => candidate.phrase)}</span>
-                <button
-                  className="lr-primary"
-                  disabled={busy}
-                  onClick={() => update({ action: 'accept', normalized: candidate.normalized })}
-                >
-                  {t.register}
+            <div className="lr-wrap">
+              {suggestions.map((text) => (
+                <button key={text} title={text} disabled={busy} onClick={() => run(text)}>
+                  <span>{text}</span>
                 </button>
-                <button
-                  disabled={busy}
-                  onClick={() => update({ action: 'dismiss', normalized: candidate.normalized })}
-                >
-                  {t.dismiss}
-                </button>
-              </div>
-            )}
-            <details>
-              <summary>
-                {t.shortcuts} ({shortcuts.length})
-              </summary>
-              {shortcuts.map((s) => (
-                <div className="lr-row" key={s.id}>
-                  <button className="lr-shortcut" disabled={busy} onClick={() => run(s.phrase)}>
-                    <span>{s.phrase}</span>
-                    <div className="lr-chips">
-                      {shortcutChips(s, locale).map((chip, i) => (
-                        <span key={i}>{chip}</span>
-                      ))}
-                    </div>
-                  </button>
-                  <small>
-                    {(s.hits === 1 ? t.shortcutUse : t.shortcutUses).replace('{n}', String(s.hits))}
-                  </small>
-                  <button
-                    title={t.delete}
-                    aria-label={t.delete + ' ' + s.phrase}
-                    disabled={busy}
-                    onClick={() => update({ action: 'delete', id: s.id })}
-                  >
-                    <Trash2 />
-                  </button>
-                </div>
               ))}
-              {saving && recipe ? (
-                <form
-                  className="lr-row"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!phrase.trim()) return;
-                    const parsed = parseLocalCommand(phrase, { locale, catalog, shortcuts });
-                    if (parsed.matched) return setError(t.duplicateShortcut);
-                    if (!isShortcutPhrase(phrase)) return setError(t.invalidShortcut);
-                    void update({ action: 'save', phrase: phrase.trim(), recipePatch: recipe });
-                  }}
-                >
-                  <input
-                    autoFocus
-                    maxLength={120}
-                    value={phrase}
-                    autoComplete="off"
-                    aria-label={t.shortcutName}
-                    placeholder={t.shortcutHint}
-                    onChange={(e) => {
-                      setPhrase(e.target.value);
-                      setError('');
-                    }}
-                  />
-                  <button className="lr-primary" disabled={!phrase.trim() || busy}>
-                    {t.save}
-                  </button>
-                  <button
-                    type="button"
-                    title={t.close}
-                    onClick={() => {
-                      save(false);
-                      setError('');
-                    }}
-                  >
-                    <X />
-                  </button>
-                </form>
-              ) : (
-                <button
-                  className="lr-save-look"
-                  disabled={!recipe || busy || loading}
-                  onClick={() => save(true)}
-                >
-                  <Plus />
-                  {t.saveLook}
-                </button>
-              )}
-            </details>
+            </div>
+            {adapter.updateShortcuts && (
+              <>
+                {candidate && (
+                  <div className="lr-promotion">
+                    <span>{t.promote.replace('{phrase}', () => candidate.phrase)}</span>
+                    <button
+                      className="lr-primary"
+                      disabled={busy}
+                      onClick={() => update({ action: 'accept', normalized: candidate.normalized })}
+                    >
+                      {t.register}
+                    </button>
+                    <button
+                      disabled={busy}
+                      onClick={() => update({ action: 'dismiss', normalized: candidate.normalized })}
+                    >
+                      {t.dismiss}
+                    </button>
+                  </div>
+                )}
+                <details>
+                  <summary>
+                    {t.shortcuts} ({shortcuts.length})
+                  </summary>
+                  {shortcuts.map((s) => (
+                    <div className="lr-row" key={s.id}>
+                      <button className="lr-shortcut" disabled={busy} onClick={() => run(s.phrase)}>
+                        <span>{s.phrase}</span>
+                        <div className="lr-chips">
+                          {shortcutChips(s, locale).map((chip, i) => (
+                            <span key={i}>{chip}</span>
+                          ))}
+                        </div>
+                      </button>
+                      <small>
+                        {(s.hits === 1 ? t.shortcutUse : t.shortcutUses).replace('{n}', String(s.hits))}
+                      </small>
+                      <button
+                        title={t.delete}
+                        aria-label={t.delete + ' ' + s.phrase}
+                        disabled={busy}
+                        onClick={() => update({ action: 'delete', id: s.id })}
+                      >
+                        <Trash2 />
+                      </button>
+                    </div>
+                  ))}
+                  {saving && recipe ? (
+                    <form
+                      className="lr-row"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!phrase.trim()) return;
+                        const parsed = parseLocalCommand(phrase, { locale, catalog, shortcuts });
+                        if (parsed.matched) return setError(t.duplicateShortcut);
+                        if (!isShortcutPhrase(phrase)) return setError(t.invalidShortcut);
+                        void update({ action: 'save', phrase: phrase.trim(), recipePatch: recipe });
+                      }}
+                    >
+                      <input
+                        autoFocus
+                        maxLength={120}
+                        value={phrase}
+                        autoComplete="off"
+                        aria-label={t.shortcutName}
+                        placeholder={t.shortcutHint}
+                        onChange={(e) => {
+                          setPhrase(e.target.value);
+                          setError('');
+                        }}
+                      />
+                      <button className="lr-primary" disabled={!phrase.trim() || busy}>
+                        {t.save}
+                      </button>
+                      <button
+                        type="button"
+                        title={t.close}
+                        onClick={() => {
+                          save(false);
+                          setError('');
+                        }}
+                      >
+                        <X />
+                      </button>
+                    </form>
+                  ) : (
+                    <button
+                      className="lr-save-look"
+                      disabled={!recipe || busy || loading}
+                      onClick={() => save(true)}
+                    >
+                      <Plus />
+                      {t.saveLook}
+                    </button>
+                  )}
+                </details>
+              </>
+            )}
+            {error && <p role="alert">{error}</p>}
+            {children}
           </>
         )}
-        {error && <p role="alert">{error}</p>}
-        {children}
       </div>
-    </dialog>
+    </div>
   );
 }

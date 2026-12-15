@@ -22,7 +22,8 @@ import { useWorkspace } from './workspace.js';
 import { createStudioRenderer, type Frames } from './renderer.js';
 import { Compare, Grid, Picture, VariantMenu } from './Compare.js';
 import { Inspector } from './Inspector.js';
-import { CommandDialog } from './Command.js';
+import { CommandDock } from './Command.js';
+import { HistoryPopover } from './History.js';
 import { useCommand } from './useCommand.js';
 import { ExportDialog } from './Export.js';
 import { shortcut } from './controls.js';
@@ -112,6 +113,9 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
     [state?.variants, photoId],
   );
   const active = variants.find((v) => v.id === state?.activeVariantId);
+  // Wait for the renderer's first matching pass, rather than pulsing over the previous frame.
+  const applied =
+    command.applied && (!active || frames.get(active.id)?.key === JSON.stringify(active.recipe));
   const left = variants.find((v) => v.id === state?.compareTarget),
     right = hover ? variants.find((v) => v.id === hover) : active;
   const grid = state?.compareMode === 'grid';
@@ -215,7 +219,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
       const key = shortcut(e, command.open ? 'DIALOG' : el.tagName);
       if (key === 'command' && adapter.runCommand) {
         e.preventDefault();
-        if (!command.busy && !e.repeat) command.show(!command.open);
+        if ((!command.busy || command.open) && !e.repeat) command.show(!command.open);
         return;
       }
       if (command.open) return;
@@ -301,6 +305,16 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
           <button title={t.redo} disabled={!photo} onClick={() => history('redo')}>
             <Redo2 />
           </button>
+          {adapter.loadHistory && (
+            <HistoryPopover
+              adapter={adapter}
+              state={state}
+              locale={locale}
+              onHistory={history}
+              commandOpen={command.open}
+              closeCommand={() => command.show(false)}
+            />
+          )}
           <button title={t.theme} onClick={() => theme(!dark)}>
             {dark ? <Sun /> : <Moon />}
           </button>
@@ -320,7 +334,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
               aria-label={t.command}
               title={t.command + ' (⌘K / Ctrl+K)'}
               disabled={!photo || command.busy}
-              onClick={() => command.show(true)}
+              onClick={() => command.show(!command.open)}
             >
               <Sparkles />
               <span>{t.command}</span>
@@ -403,24 +417,40 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
       {photo && state ? (
         <>
           <main>
-            {grid ? (
-              <Grid
-                activeId={active?.id}
-                variants={variants}
-                frames={frames}
-                locale={locale}
-                choose={choose}
-                openMenu={openMenu}
-                hold={hold}
-              />
-            ) : badImage && !frames.size ? (
-              <div className="lr-loading">{t.badImage}</div>
-            ) : (
-              <Compare
-                key={photo.id}
-                {...{ photo, frames, locale, left, right, split, setSplit: position, safe, hold }}
-              />
-            )}
+            <div className={'lr-photo-area' + (applied ? ' lr-applied' : '')}>
+              {grid ? (
+                <Grid
+                  activeId={active?.id}
+                  variants={variants}
+                  frames={frames}
+                  locale={locale}
+                  choose={choose}
+                  openMenu={openMenu}
+                  hold={hold}
+                />
+              ) : badImage && !frames.size ? (
+                <div className="lr-loading">{t.badImage}</div>
+              ) : (
+                <Compare
+                  key={photo.id}
+                  {...{ photo, frames, locale, left, right, split, setSplit: position, safe, hold }}
+                />
+              )}
+              {command.open && (
+                <CommandDock
+                  adapter={adapter}
+                  locale={locale}
+                  grid={grid}
+                  catalog={catalog}
+                  recipe={active?.recipe}
+                  close={() => command.show(false)}
+                  submit={command.submit}
+                  pending={command.pending}
+                >
+                  {extraCommandSlot?.(context)}
+                </CommandDock>
+              )}
+            </div>
             <div ref={strip} className="lr-strip" onMouseLeave={() => preview(undefined)}>
               {[undefined, ...variants].map((v) => (
                 <button
@@ -499,19 +529,6 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
               extra: extraPanelSlot,
             }}
           />
-          {command.open && (
-            <CommandDialog
-              adapter={adapter}
-              locale={locale}
-              grid={grid}
-              catalog={catalog}
-              recipe={active?.recipe}
-              close={() => command.show(false)}
-              submit={(prompt) => command.execute(prompt)}
-            >
-              {extraCommandSlot?.(context)}
-            </CommandDialog>
-          )}
           {modal && (
             <ExportDialog
               t={t}

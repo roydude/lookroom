@@ -24,10 +24,11 @@ import {
 } from '@lookroom/core';
 import { decodeImageFile } from '@lookroom/engine';
 import { createAgentBridge } from './agent.js';
-import { commandResponse, planCommand } from './contract.js';
+import { commandHistory, commandResponse, planCommand } from './contract.js';
 import { analyze, batch, convert, cubeText, exportSchema, items, synced } from './media.js';
 import {
   applyEdits,
+  appliedHistory,
   changeShortcuts,
   deleteVariant,
   current,
@@ -187,24 +188,30 @@ export async function createStudioServer(options: StudioOptions = {}) {
     // Resolve outside the workspace lock. A slow CLI must not block ordinary edits.
     const { engine, result, plan } = await resolveCommand();
     const id = randomUUID();
+    const meta = commandHistory(engine, result, plan.changed, id);
     let response: ReturnType<typeof commandResponse>;
     const respond = (state: StudioState) => (latest: ShortcutDictionary) => {
-      response = commandResponse(state, result, request, engine, plan.changed, latest, id);
+      response = commandResponse(state, result, request, engine, plan.changed, latest, id, meta.uiCommandId);
       return response.dictionary;
     };
-    if (plan.changed) {
+    if (plan.changed || meta.uiCommandId) {
       await mutate(
         root,
         (s) => {
           if (s.revision !== before.revision) throw Error('Workspace changed');
           Object.assign(s, plan.state);
-          return { edits: plan.edits, usageId: engine === 'local' ? undefined : id, shortcuts: respond(s) };
+          return {
+            ...meta,
+            edits: plan.edits,
+            usageId: engine === 'local' ? undefined : id,
+            shortcuts: respond(s),
+          };
         },
-        'agent',
+        meta.actor,
       );
     } else {
       const state = plan.history
-        ? await rewind(root, plan.history, 'agent', before.revision)
+        ? await rewind(root, plan.history, meta.actor, before.revision)
         : await readState(root);
       if (!plan.history && state.revision !== before.revision) throw Error('Workspace changed');
       await changeShortcuts(root, respond(state));
@@ -286,8 +293,10 @@ export async function createStudioServer(options: StudioOptions = {}) {
         };
       return { content: await convert(root, 'recipe', type, JSON.stringify(input.recipe), '', input.size) };
     }
-    if (route === 'history/undo' || route === 'history/redo')
-      return rewind(root, route === 'history/undo' ? 'undo' : 'redo', 'user');
+    if (route === 'history/undo' || route === 'history/redo') {
+      const { uiCommandId } = z.object({ uiCommandId: z.string().min(1).optional() }).parse(data);
+      return rewind(root, route === 'history/undo' ? 'undo' : 'redo', 'user', undefined, uiCommandId);
+    }
     if (route === 'variants') {
       const o = addSchema.parse(data);
       return mutate(
@@ -357,6 +366,7 @@ export async function createStudioServer(options: StudioOptions = {}) {
         method = req.method;
       const match = path.match(/^\/api\/photos\/([^/]+)\/(original|thumbnail)$/);
       if (method === 'GET') {
+        if (path === '/api/history') return json({ items: await appliedHistory(root) });
         if (path === '/api/state') return json(await hydrate(root));
         if (path === '/api/agent/status') return json(await bridge.status());
         if (path === '/api/shortcuts') return json(await readShortcuts(root));

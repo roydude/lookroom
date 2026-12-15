@@ -289,3 +289,72 @@ it('undoes a compound BYOK preset, tone sync and comparison as a single edit', a
   expect(restored.variants).toEqual(before.variants);
   expect(restored.compareMode).toBe(before.compareMode);
 });
+
+it('formats browser history with stable IDs, undo and redo status and changed fields only', async () => {
+  vi.stubGlobal('indexedDB', undefined);
+  const adapter = new BrowserStudioAdapter(sample);
+  const run = (prompt: string) => adapter.runCommand({ prompt, locale: 'ko' });
+  expect(await adapter.loadHistory()).toEqual([]);
+  await run('네이버 966');
+  expect(await adapter.loadHistory()).toEqual([]);
+  const instant = await run('노란기 -20');
+  const ref = instant.state.activeVariantId!;
+  await adapter.updateVariant(ref, { recipe: { light: { shadows: 18 } } });
+  await adapter.updateVariant(ref, { recipe: { light: { shadows: 0 } } });
+  const items = await adapter.loadHistory();
+  expect(items).toHaveLength(3);
+  for (const item of items) expect(new Date(item.timestamp).toISOString()).toBe(item.timestamp);
+  expect(items[2]).toMatchObject({
+    actor: 'instant',
+    action: 'edit',
+    label: '노란기 -20',
+    labelEn: 'Yellow -20',
+    chips: ['노란기 -20'],
+    chipsEn: ['Yellow -20'],
+    photoName: 'cafe.jpg',
+  });
+  expect(items[1]).toMatchObject({ actor: 'user', chips: ['그림자 +18'] });
+  expect(items[0]).toMatchObject({ actor: 'user', chips: ['그림자 0'] });
+  await adapter.history('undo');
+  await adapter.history('undo');
+  const restored = await adapter.history('redo');
+  expect(restored.historyCount).toBe(6);
+  expect((await adapter.loadHistory())[0]).toMatchObject({
+    actor: 'user',
+    action: 'redo',
+    chips: ['그림자 +18'],
+  });
+  await run('성수동 브런치 4종');
+  await run('undo');
+  const branch = await adapter.loadHistory();
+  expect(branch[0]).toMatchObject({ actor: 'instant', action: 'undo' });
+  expect(branch[1]).toMatchObject({ actor: 'agent', action: 'edit', undone: true });
+  expect(branch[5]).toMatchObject({ id: items[0].id, undone: true });
+  expect(branch[6]).toMatchObject({ id: items[1].id, undone: false });
+});
+
+it('keeps UI-only actions out of the browser recipe stack and limits the timeline to 50 events', async () => {
+  vi.stubGlobal('indexedDB', undefined);
+  const adapter = new BrowserStudioAdapter(sample);
+  const run = (prompt: string) => adapter.runCommand({ prompt, locale: 'en' });
+  const before = await adapter.loadState();
+  await run('contrast +10');
+  const theme = await run('dark');
+  expect(theme.uiCommandId).toBeTruthy();
+  await adapter.history('undo', theme.uiCommandId);
+  expect(await adapter.loadHistory()).toMatchObject([
+    { action: 'undo' },
+    { actor: 'instant', label: 'dark', undone: true },
+    { actor: 'instant', label: 'contrast +10', undone: false },
+  ]);
+  expect((await adapter.history('undo')).variants).toEqual(before.variants);
+  await run('filmstrip');
+  await adapter.history('redo');
+  expect((await adapter.loadHistory()).at(-1)?.undone).toBe(false);
+  for (let i = 0; i < 47; i++) await run('filmstrip');
+  const items = await adapter.loadHistory();
+  expect(items).toHaveLength(50);
+  expect(items.at(-1)?.action).toBe('undo');
+  expect(new Set(items.map((item) => item.id)).size).toBe(50);
+  expect((await adapter.history('undo')).variants).toEqual(before.variants);
+});
