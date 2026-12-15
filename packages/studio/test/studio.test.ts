@@ -5,6 +5,7 @@ import { createDefaultRecipe, mergeRecipe } from '@lookroom/core';
 import { i18n, summary, variantName } from '../src/i18n.js';
 import { mood, nudge, shortcut, splitKey } from '../src/controls.js';
 import { Slider } from '../src/Slider.js';
+import { FocusControls } from '../src/Focus.js';
 import { VariantMenu } from '../src/Compare.js';
 import { HistoryList, HistoryPopover } from '../src/History.js';
 import type { HistoryItem } from '@lookroom/cli/contract';
@@ -142,6 +143,24 @@ it('wires local paths, WebSocket edit confirmation, reconnect and HTTP fallback'
   }
   vi.stubGlobal('WebSocket', Socket);
   const adapter = createLocalStudioAdapter();
+  await adapter.focusCapabilities!();
+  await adapter.extractNativeSubjectMask!('p', { center: [0.2, 0.7], kind: 'person' });
+  await adapter.loadSubjectMask!('vision-p-abc');
+  const png = new Blob([], { type: 'image/png' });
+  await adapter.saveSubjectMask!('depth-p', png);
+  expect(fetch).toHaveBeenCalledWith('/api/focus/capabilities', {});
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/masks/p/extract',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ center: [0.2, 0.7], kind: 'person' }),
+    }),
+  );
+  expect(fetch).toHaveBeenCalledWith('/api/masks/vision-p-abc');
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/masks/depth-p',
+    expect.objectContaining({ method: 'PUT', body: png }),
+  );
   await adapter.loadProxy('a b');
   await adapter.loadThumbnail('p');
   await adapter.loadLut('luts/a.cube');
@@ -279,4 +298,99 @@ it('keeps the history trigger compact and only shows it for adapters with histor
       createElement(HistoryPopover, { ...props, adapter: { ...adapter, loadHistory: undefined } }),
     ),
   ).toBe('');
+});
+
+it('offers five focus modes, localized consent, and both optical controls in Easy and Pro', () => {
+  for (const locale of ['ko', 'en'] as const) {
+    const t = i18n[locale];
+    for (const pro of [false, true]) {
+      const html = renderToStaticMarkup(
+        createElement(FocusControls, {
+          locale,
+          pro,
+          recipe: mergeRecipe(base, {
+            effects: { focus: { mode: 'depth', maskRef: 'depth-p', amount: 45 } },
+          }),
+          edit: vi.fn(),
+          pick: vi.fn(),
+          picking: false,
+          overlay: true,
+          showOverlay: vi.fn(),
+          subject: {
+            masks: new Map(),
+            state: { status: 'needs-download' },
+            download: vi.fn(),
+            locating: false,
+            target: vi.fn(),
+          },
+        }),
+      );
+      for (const key of [
+        'off',
+        'subject',
+        'depth',
+        'radial',
+        'tilt',
+        'pickPoint',
+        'overlay',
+        'bokeh',
+        'focalRange',
+        'packInfo',
+        'packDownload',
+      ] as const)
+        expect(html).toContain(t[key].replace('&', '&amp;'));
+      expect(html).not.toMatch(/modnet|onnx|depth anything/i);
+      expect(html.includes(t.feather)).toBe(pro);
+    }
+  }
+});
+
+it('keeps two mask keys separate in the render worker and sends no extra copies for slider changes', async () => {
+  const worker = { postMessage: vi.fn(), terminate: vi.fn(), onmessage: (_event: unknown) => {} };
+  vi.stubGlobal(
+    'Worker',
+    class {
+      constructor() {
+        return worker;
+      }
+    },
+  );
+  const renderer = createStudioRenderer(
+    { ...createLocalStudioAdapter(), loadProxy: async () => new Blob() },
+    'p',
+    vi.fn(),
+    vi.fn(),
+  );
+  await Promise.resolve();
+  const finish = () =>
+    worker.onmessage({
+      data: { image: {}, overlay: worker.postMessage.mock.lastCall?.[0]?.overlay ? {} : undefined },
+    });
+  finish();
+  const looks = (['subject', 'depth'] as const).map((mode, i) => ({
+    ...variant,
+    id: mode,
+    recipe: mergeRecipe(base, {
+      effects: { focus: { mode, amount: 45, maskRef: i ? 'depth-p' : 'vision-p-abc' } },
+    }),
+  }));
+  const maps = new Map(
+    ['vision-p-abc', 'depth-p'].map((ref, i) => [ref, { width: 1, height: 1, data: Uint8Array.of(i) }]),
+  );
+  renderer.request(looks, ['subject', 'depth'], maps, 'subject');
+  finish();
+  finish();
+  looks[1].recipe.effects.focus.amount = 85;
+  renderer.request(looks, ['subject', 'depth'], maps);
+  finish();
+  finish();
+  const jobs = worker.postMessage.mock.calls.map(([j]) => j);
+  expect(jobs.filter((j) => j.ref).map((j) => j.ref)).toEqual(['vision-p-abc', 'depth-p']);
+  expect(jobs.filter((j) => j.recipe).map((j) => [j.recipe.effects.focus.maskRef, j.overlay])).toEqual([
+    ['vision-p-abc', true],
+    ['depth-p', false],
+    ['vision-p-abc', false],
+    ['depth-p', false],
+  ]);
+  renderer.dispose();
 });

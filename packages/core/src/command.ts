@@ -64,14 +64,27 @@ function validEffects(value: Effects) {
     return !operations && !value.exportPrefill && actions.length === 1;
   return Boolean(operations || actions.length || value.exportPrefill);
 }
+const coordinate = z.number().min(0).max(1);
+const percent = z.number().min(0).max(100);
+const focusTarget = z.strictObject({
+  mode: z.enum(['subject', 'depth', 'radial', 'tilt']),
+  center: z.tuple([coordinate, coordinate]).optional(),
+  kind: z.enum(['auto', 'person', 'subject']).optional(),
+  amount: percent.optional(),
+  focalRange: percent.optional(),
+  bokeh: percent.optional(),
+  invert: z.boolean().optional(),
+});
 export const agentCommandResultSchema = z
   .strictObject({
     ...effects,
+    focusTarget: focusTarget.optional(),
     summary: z.string().trim().min(1).max(500),
     summaryEn: z.string().trim().min(1).max(500).optional(),
     shortcutId: z.string().optional(),
   })
-  .refine(validEffects);
+  // A target is a photo-specific edit, never an automatic shortcut.
+  .refine((v) => validEffects(v.focusTarget ? { ...v, recipePatch: v.recipePatch ?? {} } : v));
 export type AgentCommandResult = z.infer<typeof agentCommandResultSchema>;
 
 export function normalizeCommand(input: string) {
@@ -310,27 +323,41 @@ function singlePatch(text: string, recipe?: Recipe): RecipePatch | undefined {
     return { effects: { grain: { amount: Math.min(100, (recipe?.effects.grain.amount ?? 0) + 15) } } };
   if (['수평 초기화', 'reset straighten'].includes(text)) return { geometry: { straighten: 0 } };
   if (['포커스 끄기', '배경 흐리기 끄기', 'focus off', 'background blur off'].includes(text))
-    return { effects: { focus: { mode: 'off', amount: 0, invert: false } } };
+    return { effects: { focus: { mode: 'off', amount: 0, invert: false, maskRef: null } } };
   const current = recipe?.effects.focus;
   const mode = current && current.mode !== 'off' ? current.mode : 'radial';
   if (['포커스 반전', 'invert focus'].includes(text))
     return { effects: { focus: { mode, amount: current?.amount || 40, invert: !current?.invert } } };
   const focus =
-    /^(배경 흐리기|background blur|포커스|focus|인물 모드|portrait blur|포커스 아웃|focus out)(?: (\d{1,3})%?)?$/.exec(
+    /^(배경 흐리기|background blur|포커스|focus|인물 모드|인물 포커스|피사체 포커스|깊이 흐리기|depth blur|portrait blur|portrait focus|subject focus|포커스 아웃|focus out|focus-out)(?: (\d{1,3})%?)?$/.exec(
       text,
     );
   if (focus) {
     const amount = Number(focus[2] ?? 40);
     if (amount > 100) return;
-    const invert = focus[1] === '포커스 아웃' || focus[1] === 'focus out';
-    const portrait = focus[1] === '인물 모드' || focus[1] === 'portrait blur';
-    return {
-      effects: {
-        focus: portrait
-          ? { mode: 'subject', amount, invert: false, maskRef: null }
-          : { mode, amount, invert },
-      },
-    };
+    const invert = ['포커스 아웃', 'focus out', 'focus-out'].includes(focus[1]);
+    const depth = ['깊이 흐리기', 'depth blur'].includes(focus[1]);
+    const subject = [
+      '인물 모드',
+      '인물 포커스',
+      '피사체 포커스',
+      'portrait blur',
+      'portrait focus',
+      'subject focus',
+    ].includes(focus[1]);
+    if (depth || subject)
+      return {
+        effects: {
+          focus: {
+            mode: depth ? 'depth' : 'subject',
+            amount,
+            invert: false,
+            maskRef: null,
+            focusDepth: null,
+          },
+        },
+      };
+    return { effects: { focus: { mode, amount, invert } } };
   }
   const amount = /^(?:보정 강도|강도|amount) ?(\d{1,3})%$/.exec(text);
   if (amount) return +amount[1] <= 150 ? { amount: +amount[1] / 100 } : undefined;

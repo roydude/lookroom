@@ -261,7 +261,12 @@ it('limits instant focus to single intents and keeps the active focal region on 
   for (const [phrases, focus] of [
     [['배경 흐리기 40', '배경 흐리기', 'background blur 40'], { mode: 'radial', amount: 40, invert: false }],
     [['포커스 45', 'focus 45'], { mode: 'radial', amount: 45, invert: false }],
-    [['인물 모드 50', 'portrait blur 50'], { mode: 'subject', amount: 50, maskRef: null }],
+    [['깊이 흐리기 50', 'depth blur 50'], { mode: 'depth', amount: 50, maskRef: null }],
+    [['인물 포커스 55', 'portrait focus 55'], { mode: 'subject', amount: 55 }],
+    [
+      ['인물 모드 50', 'portrait blur 50', '피사체 포커스 50', 'subject focus 50'],
+      { mode: 'subject', amount: 50, maskRef: null },
+    ],
     [
       ['포커스 아웃 40', 'focus out 40', '포커스 반전', 'invert focus'],
       { mode: 'radial', amount: 40, invert: true },
@@ -285,8 +290,52 @@ it('limits instant focus to single intents and keeps the active focal region on 
     "don't invert focus",
     '배경 흐리기 40, 노출 +1',
     'focus 40 and invert focus',
+    'depth blur 50 and portrait focus 50',
+    '인물 포커스 55 말고 깊이 흐리기 50',
+    '피사체 포커스 50, 밝게',
+    'not depth blur 50',
     'focus 101',
     '인물 모드 -5',
   ])
     expect(parse(text), text).toMatchObject({ matched: false });
+});
+
+it('validates visual focus targets as strict photo-specific edits', () => {
+  const result = {
+    summary: '인물 포커스',
+    focusTarget: {
+      mode: 'subject',
+      kind: 'person',
+      center: [0.2, 0.6],
+      amount: 45,
+      focalRange: 20,
+      bokeh: 50,
+      invert: false,
+    },
+  };
+  expect(agentCommandResultSchema.parse(result)).toEqual(result);
+  expect(
+    agentCommandResultSchema.safeParse({ ...result, recipePatch: { light: { exposure: 0.2 } } }).success,
+  ).toBe(true);
+  for (const patch of [
+    { mode: 'off' },
+    { center: [1.1, 0] },
+    { center: [0] },
+    { amount: -1 },
+    { bokeh: 101 },
+    { focalRange: -1 },
+    { maskRef: 'invented' },
+  ]) {
+    expect(
+      agentCommandResultSchema.safeParse({ ...result, focusTarget: { ...result.focusTarget, ...patch } })
+        .success,
+    ).toBe(false);
+  }
+  for (const patch of [
+    { createVariants: [createDefaultRecipe()] },
+    { uiActions: [{ type: 'undo' }] },
+    { uiActions: [{ type: 'redo' }] },
+  ]) {
+    expect(agentCommandResultSchema.safeParse({ ...result, ...patch }).success).toBe(false);
+  }
 });

@@ -28,14 +28,63 @@ export interface Variant {
   name: string;
   recipe: Recipe;
 }
-/** Hydrate legacy v1 recipes and bind reused looks to the destination photo's own mask. */
+export interface SubjectOptions {
+  center?: [number, number];
+  kind?: 'auto' | 'person' | 'subject';
+}
+export interface FocusCapabilities {
+  nativeSubject: boolean;
+  platform: string;
+}
+export interface NativeMask {
+  maskRef: string;
+  engine: 'apple-vision';
+  width: number;
+  height: number;
+}
+
+/** Hydrate legacy recipes and never reuse another photo's depth map or instance matte. */
 export function recipeForPhoto(input: Recipe, photoId: string): Recipe {
-  const recipe = input.effects.focus ? input : validateRecipe(input);
-  const focus = recipe.effects.focus;
-  if (focus.mode !== 'subject' || focus.maskRef === 'subject-' + photoId) return recipe;
-  return mergeRecipe(recipe, {
-    effects: { focus: { maskRef: 'subject-' + photoId } },
-  });
+  const recipe = input.effects.focus?.focalRange === undefined ? validateRecipe(input) : input;
+  const { mode, maskRef } = recipe.effects.focus;
+  if (mode !== 'subject' && mode !== 'depth') return recipe;
+  if (mode === 'subject' && maskRef?.startsWith('vision-' + photoId + '-')) return recipe;
+  const ref = (mode === 'depth' || maskRef?.startsWith('depth-') ? 'depth-' : 'subject-') + photoId;
+  return maskRef === ref ? recipe : mergeRecipe(recipe, { effects: { focus: { maskRef: ref } } });
+}
+
+/** Normalize a visual instruction into an ordinary undoable recipe edit in either adapter. */
+export function resolveFocusTarget(
+  result: AgentCommandResult,
+  photoId: string,
+  nativeMaskRef?: string,
+): AgentCommandResult {
+  const { focusTarget } = result;
+  if (!focusTarget) return result;
+  const { mode, amount = 50, center = [0.5, 0.5], focalRange = 24, bokeh = 35, invert = false } = focusTarget;
+  const maskRef =
+    mode === 'subject' ? (nativeMaskRef ?? 'depth-' + photoId) : mode === 'depth' ? 'depth-' + photoId : null;
+  const patch = result.recipePatch;
+  return {
+    ...result,
+    recipePatch: {
+      ...patch,
+      effects: {
+        ...patch?.effects,
+        focus: {
+          ...patch?.effects?.focus,
+          mode,
+          amount,
+          center,
+          focalRange,
+          focusDepth: null,
+          bokeh,
+          invert,
+          maskRef,
+        },
+      },
+    },
+  };
 }
 
 /** compareTarget is 'original' or a variant ID on the active photo. split is normalized to [0, 1]. */
@@ -255,6 +304,8 @@ export interface StudioApi {
   'GET /api/state': Endpoint<never>;
   'GET /api/photos/:id/original': Endpoint<never, Blob>;
   'GET /api/photos/:id/thumbnail': Endpoint<never, Blob>;
+  'GET /api/focus/capabilities': Endpoint<never, FocusCapabilities>;
+  'POST /api/masks/:photoId/extract': Endpoint<SubjectOptions, NativeMask>;
   'GET /api/masks/:id': Endpoint<never, Blob>;
   'PUT /api/masks/:id': Endpoint<Blob, { ok: true }>;
   'GET /api/catalog': Endpoint<never, { items: CatalogEntry[] }>;
@@ -296,6 +347,7 @@ export function planCommand(
   catalog: CatalogEntry[],
   uid: () => string,
   syncedRecipe: (recipe: Recipe, reference: Analysis, target: Analysis) => Recipe,
+  bindRecipe: typeof recipeForPhoto = recipeForPhoto,
 ) {
   const edits: Edit[] = [];
   const history = result.uiActions?.find((a) => a.type === 'undo' || a.type === 'redo')?.type;
@@ -310,7 +362,7 @@ export function planCommand(
       id: source?.id ?? uid(),
       photoId: photo.id,
       name: source?.name ?? r.name,
-      recipe: recipeForPhoto(r, photo.id),
+      recipe: bindRecipe(r, photo.id),
     };
     edits.push({
       before: source ?? null,
@@ -369,7 +421,7 @@ export function commandResponse(
   uiCommandId?: string,
 ): CommandResponse {
   const next =
-    engine === 'local' && !result.shortcutId
+    result.focusTarget || (engine === 'local' && !result.shortcutId)
       ? dictionary
       : recordCommandUsage(dictionary, request.prompt, result, id);
   const active = state.variants.find((v) => v.id === state.activeVariantId);

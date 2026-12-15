@@ -147,6 +147,9 @@ it('defaults legacy recipes, validates focus and reports one localized chip per 
     mode: 'off',
     amount: 0,
     feather: 35,
+    focalRange: 24,
+    focusDepth: null,
+    bokeh: 35,
     center: [0.5, 0.5],
     radius: 0.36,
     invert: false,
@@ -169,10 +172,29 @@ it('defaults legacy recipes, validates focus and reports one localized chip per 
   const r = c.mergeRecipe(base, {
     effects: { focus: { mode: 'subject', amount: 45, maskRef: 'subject-id' } },
   });
-  expect(c.summarizeRecipeChips(r, 'ko')).toEqual(['배경 흐리기 45']);
-  expect(c.summarizeRecipeChips(r, 'en')).toEqual(['Background blur 45']);
+  expect(c.summarizeRecipeChips(r, 'ko')).toEqual(['피사체 포커스 45']);
+  expect(c.summarizeRecipeChips(r, 'en')).toEqual(['Subject focus 45']);
   const inverse = c.mergeRecipe(r, { effects: { focus: { invert: true } } });
   expect(c.summarizeRecipeChips(inverse, 'ko', r)).toEqual(['포커스 아웃 45']);
   expect(c.summarizeRecipeChips(inverse, 'en', r)).toEqual(['Focus-out 45']);
   expect(c.summarizeRecipeChips(base, 'en', inverse)).toEqual(['Focus off']);
+});
+
+it('hydrates old partial focus settings and exposes depth and bokeh limits', () => {
+  const recipe = c.validateRecipe({
+    ...base,
+    effects: { ...base.effects, focus: { mode: 'depth', amount: 45 } },
+  });
+  expect(recipe.effects.focus).toEqual({ ...base.effects.focus, mode: 'depth', amount: 45 });
+  expect(c.summarizeRecipeChips(recipe)).toEqual(['깊이 흐리기 45']);
+  expect(c.summarizeRecipeChips(recipe, 'en')).toEqual(['Depth blur 45']);
+  const caps = c.getCapabilities();
+  expect(caps.focusModes).toEqual(['off', 'subject', 'depth', 'radial', 'tilt']);
+  for (const field of ['focalRange', 'bokeh', 'focusDepth']) {
+    const max = field === 'focusDepth' ? 1 : 100;
+    expect(caps.parameters['effects.focus.' + field]).toMatchObject({ min: 0, max });
+    const patch = { effects: { focus: { [field]: max + 1 } } };
+    expect(() => c.mergeRecipe(base, patch)).toThrow();
+    expect(c.clampRecipe(patch).effects.focus).toMatchObject({ [field]: max });
+  }
 });

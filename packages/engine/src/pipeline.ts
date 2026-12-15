@@ -16,7 +16,8 @@ import { mask, local } from './local.js';
 import { selective } from './selective.js';
 export { srgbToLinear, linearToSrgb, spline } from './math.js';
 export type { Frame } from './geometry.js';
-export type { SubjectMask } from './focus.js';
+export { geometryMap } from './geometry.js';
+export { focusBlurMap, type SubjectMask } from './focus.js';
 export interface PipelineOptions {
   subjectMask?: SubjectMask;
   lut?: CubeLut;

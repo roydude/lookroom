@@ -222,6 +222,7 @@ export function CommandDock({
         </form>
         {!pending && (
           <>
+            {(agent === 'codex' || agent === 'claude') && !matched && <small>{t.previewNotice}</small>}
             <div className="lr-wrap">
               {suggestions.map((text) => (
                 <button key={text} data-tooltip={text} disabled={busy} onClick={() => run(text)}>

@@ -39,30 +39,27 @@ const crop = z
     h: unit.positive(),
   })
   .refine((c) => c.x + c.w <= 1 && c.y + c.h <= 1, 'Crop must fit inside image');
+export const focusModes = ['off', 'subject', 'depth', 'radial', 'tilt'] as const;
 const focus = z
   .strictObject({
-    mode: z.enum(['off', 'subject', 'radial', 'tilt']),
-    amount: percent,
-    feather: percent,
-    center: z.tuple([unit, unit]),
-    radius: range(0.08, 0.85),
-    invert: z.boolean(),
+    mode: z.enum(focusModes).default('off'),
+    amount: percent.default(0),
+    feather: percent.default(35),
+    focalRange: percent.default(24),
+    focusDepth: unit.nullable().default(null),
+    bokeh: percent.default(35),
+    center: z.tuple([unit, unit]).default((): [number, number] => [0.5, 0.5]),
+    radius: range(0.08, 0.85).default(0.36),
+    invert: z.boolean().default(false),
     maskRef: z
       .string()
       .min(1)
       .max(256)
       .regex(/^[a-zA-Z0-9_-]+$/)
-      .nullable(),
+      .nullable()
+      .default(null),
   })
-  .default(() => ({
-    mode: 'off' as const,
-    amount: 0,
-    feather: 35,
-    center: [0.5, 0.5] as [number, number],
-    radius: 0.36,
-    invert: false,
-    maskRef: null,
-  }));
+  .prefault({});
 export const recipeSchema = z.strictObject({
   $schema: z.string().optional(),
   version: z.literal('1.0'),
@@ -165,7 +162,8 @@ export function diffRecipes(before: Recipe, after: Recipe) {
 export function getCapabilities() {
   const parameters: Record<string, { min: number; max: number; softMin: number; softMax: number }> = {};
   function visit(node: z.ZodType, path: string) {
-    if (node instanceof z.ZodDefault) visit(node.unwrap() as z.ZodType, path);
+    if (node instanceof z.ZodDefault || node instanceof z.ZodNullable || node instanceof z.ZodPrefault)
+      visit(node.unwrap() as z.ZodType, path);
     if (node instanceof z.ZodObject)
       for (const [k, value] of Object.entries(node.shape))
         visit(value as z.ZodType, path ? path + '.' + k : k);
@@ -189,7 +187,7 @@ export function getCapabilities() {
   parameters['export.quality'].softMin = 88;
   parameters['export.quality'].softMax = 92;
   for (const c of curves) parameters['curves.' + c + '[].xy'] = { min: 0, max: 1, softMin: 0, softMax: 1 };
-  return { version: '1.0', parameters, channels };
+  return { version: '1.0', parameters, channels, focusModes };
 }
 const bounds = getCapabilities().parameters;
 export const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));

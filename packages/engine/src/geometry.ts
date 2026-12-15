@@ -37,6 +37,12 @@ export function geometryMap(width: number, height: number, { straighten, crop }:
     width,
     height,
     identity,
+    // Source-normalized taps may lie outside a subsequent crop.
+    outputPoint(x: number, y: number): [number, number] {
+      const dx = (x - 0.5) * width,
+        dy = (y - 0.5) * height;
+      return [(c * dx - s * dy - cx) / w + 0.5, (s * dx + c * dy - cy) / h + 0.5];
+    },
     sourceX: (x: number, y: number) =>
       Math.max(0, Math.min(width - 1, c * u(x) + s * v(y) + (width - 1) / 2)),
     sourceY: (x: number, y: number) =>

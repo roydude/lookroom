@@ -44,7 +44,7 @@ const subjectMask = {
 };
 const optionsFor = (recipe: typeof complex) => ({
   lut,
-  subjectMask: recipe.effects.focus.mode === 'subject' ? subjectMask : undefined,
+  subjectMask: ['subject', 'depth'].includes(recipe.effects.focus.mode) ? subjectMask : undefined,
 });
 const recipes = [
   mergeRecipe(complex, { effects: { focus: { mode: 'radial', amount: 45, center: [0.3, 0.7] } } }),
@@ -52,6 +52,24 @@ const recipes = [
   mergeRecipe(complex, {
     effects: { focus: { mode: 'subject', amount: 78, maskRef: 'subject-test' } },
     geometry: { straighten: -7, crop: { aspect: '4:5' } },
+  }),
+  mergeRecipe(complex, {
+    effects: {
+      focus: {
+        mode: 'depth',
+        amount: 96,
+        center: [0.25, 0.5],
+        focalRange: 10,
+        bokeh: 100,
+        maskRef: 'depth-test',
+      },
+    },
+  }),
+  mergeRecipe(complex, {
+    effects: {
+      focus: { mode: 'depth', amount: 58, focusDepth: 0.33, bokeh: 0, invert: true, maskRef: 'depth-test' },
+    },
+    geometry: { straighten: 12, crop: { aspect: '1:1' } },
   }),
   complex,
   mergeRecipe(complex, {
@@ -119,8 +137,9 @@ it.skipIf(!chrome)(
       for (const scene of scenes)
         for (const recipe of recipes) {
           // The larger masked fixture also covers reduction and bilinear upsampling.
-          const { data, width, height } =
-            recipe.effects.focus.mode === 'subject' ? fixture(scene, 384, 264) : fixture(scene);
+          const { data, width, height } = optionsFor(recipe).subjectMask
+            ? fixture(scene, 384, 264)
+            : fixture(scene);
           const float = applyRecipeToFloat32RGBA(
             Float32Array.from(data, (v) => v / 255),
             width,

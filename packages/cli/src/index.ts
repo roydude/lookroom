@@ -13,8 +13,9 @@ import {
   recipeSchema,
   type CubeLut,
 } from '@lookroom/core';
-import { renderImageFile, renderCompareSheet } from '@lookroom/engine';
+import { renderImageFile, renderCompareSheet, type SubjectMask } from '@lookroom/engine';
 import { getCatalogItem } from '@lookroom/registry';
+import { recipeForPhoto } from './contract.js';
 import { subjectMaskFor } from './masks.js';
 import { analyze, report, batch, convert, items, lutFor, exportSchema, guardOutputs } from './media.js';
 import {
@@ -37,6 +38,7 @@ import { studioBundle } from './studio.js';
 import { launch } from './launch.js';
 export { createStudioServer, type StudioOptions } from './studio.js';
 export type * from './contract.js';
+export { hasNativeAppleVision, extractAppleVisionMask } from './vision.js';
 function flags<K extends string, T extends 'string' | 'boolean'>(type: T, ...keys: K[]) {
   return Object.fromEntries(keys.map((k) => [k, { type }])) as Record<K, { type: T }>;
 }
@@ -224,7 +226,7 @@ export async function execute(args: string[], base = process.cwd()): Promise<Rec
         outPath,
         format,
         lut,
-        subjectMask: recipe.effects.focus.mode === 'subject' ? await subjectMaskFor(root, p?.id) : undefined,
+        subjectMask: await subjectMaskFor(root, recipe, p),
         target: o.out ? 'original' : 'naver-blog',
         maxWidth: 1200,
         stripGps: true,
@@ -243,7 +245,7 @@ export async function execute(args: string[], base = process.cwd()): Promise<Rec
     case 'compare': {
       const file = input(),
         outPath = path(o.out ?? 'compare-sheet.png');
-      const photoId = (await readState(root)).photos.find((p) => p.path === file)?.id;
+      const source = (await readState(root)).photos.find((p) => p.path === file);
       if (extname(outPath).toLowerCase() !== '.png') throw Error('Comparison output must end in .png');
       const raw = await readJson(path(required(o.recipes, '--recipes')));
       const recipes = variantsSchema.parse(raw?.variants ?? raw).map((v) => {
@@ -258,14 +260,15 @@ export async function execute(args: string[], base = process.cwd()): Promise<Rec
       }
       await guardOutputs(root, [file], [outPath]);
       await mkdir(dirname(outPath), { recursive: true });
-      const subjectMask = recipes.some((r) => r.effects.focus.mode === 'subject')
-        ? await subjectMaskFor(root, photoId)
-        : undefined;
-      const result = await renderCompareSheet(file, recipes, outPath, {
-        locale,
-        luts,
-        subjectMask,
-      });
+      const subjectMasks: Record<string, SubjectMask> = Object.create(null);
+      const bound = recipes.map((r) => (source ? recipeForPhoto(r, source.id) : r));
+      for (const recipe of bound) {
+        const ref = recipe.effects.focus.maskRef;
+        if (!ref || subjectMasks[ref]) continue;
+        const mask = await subjectMaskFor(root, recipe, source);
+        if (mask) subjectMasks[ref] = mask;
+      }
+      const result = await renderCompareSheet(file, bound, outPath, { locale, luts, subjectMasks });
       const state = await mutate(
         root,
         (s) => {

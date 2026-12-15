@@ -10,8 +10,9 @@ import sharp from 'sharp';
 import { presets } from '@lookroom/registry';
 import { parseCubeLut, createDefaultRecipe, mergeRecipe } from '@lookroom/core';
 import { renderCompareSheet, renderImageFile } from '@lookroom/engine';
-import { runCli, createStudioServer } from '../src/index.js';
+import { runCli, createStudioServer, extractAppleVisionMask, hasNativeAppleVision } from '../src/index.js';
 import { deleteVariant, mutate, rewind, readState } from '../src/workspace.js';
+import { recipeForPhoto } from '../src/contract.js';
 import type { StudioState, ServerMessage } from '../src/contract.js';
 let dir: string;
 const file = (p: string) => join(dir, p);
@@ -378,8 +379,12 @@ it.skipIf(process.platform === 'win32')(
     await mockAgent(
       'claude',
       `
-    require('node:fs').readFileSync(0);
-    if (!process.argv.includes('-p') || !process.argv.includes('--output-format')) process.exit(1);
+    const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+    const [image, prompt] = input.message.content;
+    if (!process.argv.includes('-p') || !process.argv.includes('stream-json') ||
+        image.source.media_type !== 'image/jpeg' || !image.source.data.startsWith('/9j/') ||
+        !prompt.text.includes('preview-') || !prompt.text.includes('nativeSubject')) process.exit(1);
+    console.log(JSON.stringify({type: 'system'}));
     console.log(JSON.stringify({result: JSON.stringify({summary: '조금 밝게 보정했어요',recipePatch:{light:{exposure:0.35}}})}));
   `,
     );
@@ -570,7 +575,7 @@ it('tracks transient UI actions separately from undoable edits, checkpoints and 
   }
 });
 
-it('accepts only bounded PNG masks for known photos and keeps mask storage out of history', async () => {
+it('accepts bounded PNG masks under independent safe references and keeps mask storage out of history', async () => {
   const { api, url, close } = await commands();
   try {
     const { activePhotoId: id, revision } = await api('state');
@@ -589,7 +594,14 @@ it('accepts only bounded PNG masks for known photos and keeps mask storage out o
     })
       .png()
       .toBuffer();
-    expect((await put(png, url + '/api/masks/missing')).status).toBe(404);
+    for (const ref of ['custom_mask', 'depth-' + id, 'vision-' + id + '-cafe']) {
+      const path = url + '/api/masks/' + ref;
+      expect((await put(png, path)).status).toBe(200);
+      expect(Buffer.from(await (await fetch(path)).arrayBuffer())).toEqual(png);
+    }
+    expect((await fetch(endpoint)).status).toBe(404);
+    expect((await put(png, url + '/api/masks/..%5Cstate')).status).toBe(404);
+    expect((await put(png, url + '/api/masks/' + 'x'.repeat(201))).status).toBe(404);
     expect((await put(png, url + '/api/masks/..%2Fstate')).status).toBe(404);
     expect((await put(png.subarray(0, 36))).status).toBe(400);
     expect((await put(png)).status).toBe(200);
@@ -650,6 +662,19 @@ it('renders masks in apply, compare and batch, rebinding a synced subject look p
       createDefaultRecipe(),
       mergeRecipe(recipe, { effects: { focus: { maskRef: a.id } } }),
     ];
+    const depthRef = 'depth-' + a.id;
+    const depth = { width: 8, height: 1, data: Uint8Array.of(0, 0, 0, 60, 120, 210, 255, 255) };
+    const map = await sharp(depth.data, { raw: { width: depth.width, height: 1, channels: 1 } })
+      .toColourspace('b-w')
+      .png()
+      .toBuffer();
+    expect(
+      (await fetch(url + '/api/masks/' + depthRef, { method: 'PUT', body: new Uint8Array(map) })).ok,
+    ).toBe(true);
+    const depthRecipe = mergeRecipe(recipe, {
+      effects: { focus: { mode: 'depth', center: [0.95, 0.5], maskRef: depthRef } },
+    });
+    variants.push(depthRecipe);
     await writeFile(file('v.json'), JSON.stringify(variants));
     const compare = (a: string, b: string) =>
       Promise.all([a, b].map((p) => readFile(file(p)))).then(([x, y]) => x.equals(y));
@@ -681,12 +706,26 @@ it('renders masks in apply, compare and batch, rebinding a synced subject look p
     await renderCompareSheet(a.path, variants, file('expected-sheet.png'), {
       locale: 'en',
       subjectMask,
+      subjectMasks: { [depthRef]: depth },
     });
     expect(await compare('sheet.png', 'expected-sheet.png')).toBe(true);
+    await api('export', { photoIds: [a.id], target: 'original', recipe: depthRecipe });
+    await renderImageFile(a.path, depthRecipe, {
+      outPath: file('expected-depth.jpg'),
+      target: 'original',
+      subjectMask: depth,
+      thumbnail: { enabled: false },
+    });
+    expect(await compare('export/a.jpg', 'expected-depth.jpg')).toBe(true);
+    expect(await compare('expected.jpg', 'expected-depth.jpg')).toBe(false);
+    const native = mergeRecipe(recipe, { effects: { focus: { maskRef: 'vision-' + a.id + '-abcd' } } });
+    expect(recipeForPhoto(native, a.id)).toEqual(native);
+    expect(recipeForPhoto(native, b.id).effects.focus.maskRef).toBe('subject-' + b.id);
+    expect(recipeForPhoto(depthRecipe, b.id).effects.focus.maskRef).toBe('depth-' + b.id);
   } finally {
     await close();
   }
-});
+}, 30_000);
 
 it('restores a renamed look and fills in focus defaults for legacy state and history', async () => {
   const { api, close } = await commands();
@@ -713,3 +752,127 @@ it('restores a renamed look and fills in focus defaults for legacy state and his
     await close();
   }
 });
+
+it('advertises only available focus capabilities and validates extraction requests', async () => {
+  const { api, url, close } = await commands();
+  try {
+    const { activePhotoId: id } = await api('state');
+    expect(await api('focus/capabilities')).toEqual({
+      platform: process.platform,
+      nativeSubject: process.platform === 'darwin' && (await hasNativeAppleVision()),
+    });
+    const extract = (id: string, body: unknown) =>
+      fetch(url + '/api/masks/' + id + '/extract', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    expect((await extract('missing', {})).status).toBe(404);
+    for (const invalid of [{ center: [-1, 0] }, { kind: 'animal' }, { output: '/tmp/foo' }])
+      expect((await extract(id, invalid)).status).toBe(400);
+    if (!(await hasNativeAppleVision())) expect((await extract(id, {})).status).toBe(503);
+  } finally {
+    await close();
+  }
+}, 100_000);
+
+it.skipIf(process.platform !== 'darwin')(
+  'extracts a real Apple Vision matte, caches by point and resolves a visual command before committing',
+  async () => {
+    const sample = fileURLToPath(new URL('../../../apps/web/public/samples/food.jpg', import.meta.url));
+    expect(await hasNativeAppleVision()).toBe(true);
+    const source = await sharp(sample).metadata();
+    const verify = async (png: Buffer) => {
+      expect(await sharp(png).metadata()).toMatchObject({ format: 'png', channels: 1, depth: 'uchar' });
+      const values = await sharp(png).toColourspace('b-w').raw().toBuffer();
+      expect(values.some((v) => v < 40)).toBe(true);
+      expect(values.some((v) => v > 215)).toBe(true);
+    };
+    const out = file('vision.png');
+    const input = file('a.jpg');
+    await sharp(sample).withMetadata({ orientation: 6 }).jpeg().toFile(input);
+    expect(await extractAppleVisionMask(input, out, { kind: 'subject', center: [0.5, 0.5] })).toEqual({
+      width: source.height,
+      height: source.width,
+    });
+    await verify(await readFile(out));
+    await rm(out);
+    await writeFile(input, await readFile(sample));
+    await mockAgent(
+      'codex',
+      `
+      const fs = require('node:fs');
+      const context = JSON.parse(fs.readFileSync(0, 'utf8').trim().split('\\n').at(-1));
+      const image = process.argv[process.argv.indexOf('-i') + 1];
+      if (!image.endsWith('.jpg') || !fs.existsSync(image) || !context.focusCapabilities.nativeSubject ||
+          !context.recipe.effects.focus || !context.analysis.colorCast) process.exit(1);
+      console.log(JSON.stringify({summary:'앞쪽 음식에 초점을 맞췄어요',
+        recipePatch:{light:{contrast:11}},
+        focusTarget:{mode:'subject', center:[0.5,0.6], kind:'subject', amount:64, focalRange:18, bokeh:45}}));
+    `,
+    );
+    const { api, run, url, close } = await commands(dir);
+    try {
+      const { activePhotoId: id, revision } = await api('state');
+      const extract = (center: number[]) => api('masks/' + id + '/extract', { center, kind: 'subject' });
+      const first = await extract([0.5, 0.5]);
+      expect(first).toMatchObject({ engine: 'apple-vision', width: source.width, height: source.height });
+      expect(first.maskRef.startsWith('vision-' + id + '-')).toBe(true);
+      expect(await extract([0.5, 0.5])).toEqual(first);
+      await verify(Buffer.from(await (await fetch(url + '/api/masks/' + first.maskRef)).arrayBuffer()));
+      expect((await api('state')).revision).toBe(revision);
+      const response = await run('앞쪽 음식만 선명하게 보여줘', { forceAi: true });
+      expect(response.engine).toBe('codex');
+      const { recipe } = response.state.variants[0];
+      expect(recipe.light.contrast).toBe(11);
+      const focus = recipe.effects.focus;
+      expect(focus).toMatchObject({
+        mode: 'subject',
+        center: [0.5, 0.6],
+        amount: 64,
+        focalRange: 18,
+        bokeh: 45,
+      });
+      expect(focus.maskRef).not.toBe(first.maskRef);
+      await verify(await readFile(file('.lookroom/masks/' + focus.maskRef + '.png')));
+      expect(focus.maskRef).toBe((await extract([0.5, 0.6])).maskRef);
+      expect((await readState(dir)).variants[0].recipe.effects.focus).toEqual(focus);
+      const previews = (await readdir(file('.lookroom/cache'))).filter((p) => p.startsWith('preview-'));
+      expect(previews).toHaveLength(1);
+      const meta = await sharp(file('.lookroom/cache/' + previews[0])).metadata();
+      expect(meta.format).toBe('jpeg');
+      expect(Math.max(meta.width, meta.height)).toBe(512);
+      expect(meta.exif).toBeUndefined();
+      const inverted = await run('포커스 반전');
+      expect(inverted.state.variants[0].recipe.effects.focus).toEqual({ ...focus, invert: true });
+      await api('history/undo', {});
+      expect((await api('history/undo', {})).variants).toHaveLength(0);
+      const local = await run('피사체 포커스 50');
+      expect(local.engine).toBe('local');
+      expect(local.state.variants[0].recipe.effects.focus.maskRef).toMatch(/^vision-/);
+    } finally {
+      await close();
+    }
+  },
+  120_000,
+);
+
+it.skipIf(process.platform !== 'darwin')(
+  'selects separate Vision instances at top-left normalized points',
+  async () => {
+    const photo = fileURLToPath(new URL('../../../apps/web/public/samples/cafe.jpg', import.meta.url));
+    const points: [number, number][] = [
+      [0.7, 0.25],
+      [0.5, 0.6],
+    ];
+    const out = file('matte.png');
+    for (const [index, center] of points.entries()) {
+      const { width, height } = await extractAppleVisionMask(photo, out, { center });
+      const pixels = await sharp(out).toColourspace('b-w').raw().toBuffer();
+      const sample = ([x, y]: [number, number]) =>
+        pixels[Math.floor(y * height) * width + Math.floor(x * width)];
+      expect(sample(center)).toBeGreaterThan(200);
+      expect(sample(points[1 - index])).toBeLessThan(50);
+    }
+  },
+  30_000,
+);

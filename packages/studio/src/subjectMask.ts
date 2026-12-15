@@ -15,14 +15,14 @@ export async function decodeSubjectMask(blob: Blob): Promise<SubjectMask> {
   return { data, width, height };
 }
 
-export const modelId = 'Xenova/modnet';
-export const packCache = 'lookroom-modnet-v1';
+export const modelId = 'onnx-community/depth-anything-v2-small';
+export const packCache = 'lookroom-depth-v2-v1';
 
 export async function packInstalled() {
   if (!globalThis.caches) return false;
   const cache = await caches.open(packCache);
   const keys = new Set((await cache.keys()).map((key) => key.url));
-  return ['config.json', 'preprocessor_config.json', 'onnx/model.onnx'].every((file) =>
+  return ['config.json', 'preprocessor_config.json', 'onnx/model_quantized.onnx'].every((file) =>
     keys.has('https://huggingface.co/' + modelId + '/resolve/main/' + file),
   );
 }
@@ -31,7 +31,7 @@ export type PackState =
   | { status: 'idle' | 'needs-download' | 'extracting' | 'ready' | 'error' }
   | { status: 'downloading'; percent: number };
 
-export function extractSubject(
+export function extractDepth(
   source: Blob | ImageData,
   download: boolean,
   progress: (state: PackState) => void,
@@ -43,7 +43,7 @@ export function extractSubject(
     function stop() {
       worker.terminate();
       signal.removeEventListener('abort', stop);
-      reject(new Error('Subject extraction stopped'));
+      reject(new Error('Depth extraction stopped'));
     }
     signal.addEventListener('abort', stop);
     worker.onerror = stop;

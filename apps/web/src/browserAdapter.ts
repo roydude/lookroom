@@ -1,6 +1,8 @@
 import {
   commandHistory,
-  recipeForPhoto,
+  resolveFocusTarget,
+  packInstalled,
+  extractDepth,
   decodeSubjectMask,
   formatHistoryItem,
   commandResponse,
@@ -59,12 +61,20 @@ async function sample(name: string) {
   if (!result.ok) throw Error('Missing sample');
   return prepare(await result.blob());
 }
+// Web has no native mattes. Keep the selected mode while sharing one depth
+// map across all focus points and looks on this photo, including imported looks.
+function webRecipe(input: Recipe, photoId: string): Recipe {
+  const recipe = validateRecipe(input);
+  const focus = recipe.effects.focus;
+  focus.maskRef = focus.mode === 'subject' || focus.mode === 'depth' ? 'depth-' + photoId : null;
+  return recipe;
+}
 function variant(photoId: string, recipe: Recipe, name = recipe.name): Variant {
   return {
     photoId,
     id: uid(),
     name,
-    recipe: recipeForPhoto(validateRecipe(recipe), photoId),
+    recipe: webRecipe(recipe, photoId),
   };
 }
 function comparison(photoId: string, id: string | null): Selection {
@@ -152,7 +162,7 @@ export class BrowserStudioAdapter implements StudioAdapter {
     if (stored?.photos.length) {
       const variants = stored.variants.map((v) => ({
         ...v,
-        recipe: recipeForPhoto(v.recipe, v.photoId),
+        recipe: webRecipe(v.recipe, v.photoId),
       }));
       this.state = { ...stored, variants, historyCount: 0 };
       return;
@@ -276,7 +286,7 @@ export class BrowserStudioAdapter implements StudioAdapter {
     const recipe =
       before.variants.find((v) => v.id === before.activeVariantId)?.recipe ?? createDefaultRecipe();
     const planFor = (result: AgentCommandResult) =>
-      planCommand(before, result, catalog, uid, (r, ref, target) => synced(r, ref, target).recipe);
+      planCommand(before, result, catalog, uid, (r, ref, target) => synced(r, ref, target).recipe, webRecipe);
     let plan: ReturnType<typeof planCommand> | undefined;
     let result = localCommand(request, catalog, this.dictionary, recipe);
     let engine = 'local';
@@ -288,6 +298,7 @@ export class BrowserStudioAdapter implements StudioAdapter {
           result = await generateCommand(request, photo.analysis, recipe, settings, () =>
             this.loadProxy(photo.id),
           );
+          result = resolveFocusTarget(result, photo.id);
           plan = planFor(result);
           engine = 'byok';
         } catch {
@@ -339,11 +350,26 @@ export class BrowserStudioAdapter implements StudioAdapter {
   async loadThumbnail(id: string) {
     return (await this.asset(id)).thumbnail;
   }
-  async loadSubjectMask(photoId: string) {
-    return (await this.store.read<Blob>('subject-mask:' + photoId)) ?? null;
+  async focusCapabilities() {
+    return { nativeSubject: false, platform: 'web' };
   }
-  async saveSubjectMask(photoId: string, maskPng: Blob) {
-    await this.store.write({ ['subject-mask:' + photoId]: maskPng });
+  async loadSubjectMask(maskRef: string) {
+    return (await this.store.read<Blob>('subject-mask:' + maskRef)) ?? null;
+  }
+  async saveSubjectMask(maskRef: string, maskPng: Blob) {
+    await this.store.write({ ['subject-mask:' + maskRef]: maskPng });
+  }
+  private async exportMask(photoId: string, recipe: Recipe) {
+    const { maskRef, amount } = recipe.effects.focus;
+    if (!maskRef || !amount || !recipe.amount) return;
+    let png = await this.loadSubjectMask(maskRef);
+    // Batch exports may include photos the user has never previewed. Only
+    // estimate their depth if the user has already installed the pack.
+    if (!png && (await packInstalled())) {
+      png = await extractDepth(await this.loadProxy(photoId), false, () => {}, new AbortController().signal);
+      await this.saveSubjectMask(maskRef, png);
+    }
+    return png ? decodeSubjectMask(png) : undefined;
   }
   async loadLut(name: string) {
     const builtin = luts.find((l) => l.src === name || l.id === name || l.id + '.cube' === name);
@@ -413,7 +439,7 @@ export class BrowserStudioAdapter implements StudioAdapter {
           ? {
               ...v,
               name: input.name ?? v.name,
-              recipe: recipeForPhoto(mergeRecipe(v.recipe, input.recipe), v.photoId),
+              recipe: webRecipe(mergeRecipe(v.recipe, input.recipe), v.photoId),
             }
           : v,
       ),
@@ -480,12 +506,11 @@ export class BrowserStudioAdapter implements StudioAdapter {
     const target = input.target ?? 'naver-blog',
       width = target === 'original' ? Infinity : target === 'instagram' ? 1080 : (input.width ?? 1200);
     for (const p of photos) {
-      const base = recipeForPhoto(input.recipe ?? this.recipe(p), p.id);
+      const base = webRecipe(input.recipe ?? this.recipe(p), p.id);
       const { recipe, delta } =
         input.syncExposure && ref?.analysis && p.analysis
           ? synced(base, ref.analysis, p.analysis)
           : { recipe: base, delta: undefined };
-      const mask = recipe.effects.focus.mode === 'subject' ? await this.loadSubjectMask(p.id) : null;
       const result = await renderPhoto(
         (await this.asset(p.id)).original,
         recipe,
@@ -493,7 +518,7 @@ export class BrowserStudioAdapter implements StudioAdapter {
         input.quality ?? 90,
         input.thumbnail ?? 'none',
         recipe.lut.src ? await this.loadLut(recipe.lut.src) : undefined,
-        mask ? await decodeSubjectMask(mask) : undefined,
+        await this.exportMask(p.id, recipe),
       );
       const stem = p.name.replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N}_ -]/gu, '_') + '-lookroom';
       let key = stem,

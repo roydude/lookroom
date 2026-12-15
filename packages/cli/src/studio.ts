@@ -23,9 +23,16 @@ import {
   type ShortcutDictionary,
 } from '@lookroom/core';
 import { decodeImageFile } from '@lookroom/engine';
-import { createAgentBridge } from './agent.js';
-import { maskByteLimit, readMaskPng, writeMaskPng } from './masks.js';
-import { commandHistory, commandResponse, planCommand, recipeForPhoto } from './contract.js';
+import { hasNativeAppleVision } from './vision.js';
+import { agentPreview, createAgentBridge } from './agent.js';
+import { maskByteLimit, nativeMaskFor, readMaskPng, writeMaskPng } from './masks.js';
+import {
+  commandHistory,
+  commandResponse,
+  planCommand,
+  recipeForPhoto,
+  resolveFocusTarget,
+} from './contract.js';
 import { analyze, batch, convert, cubeText, exportSchema, items, synced } from './media.js';
 import {
   applyEdits,
@@ -48,6 +55,14 @@ import {
   discover,
 } from './workspace.js';
 import type { ClientMessage, ServerMessage, StudioState } from './contract.js';
+const coordinate = z.number().min(0).max(1);
+const subjectOptionsSchema = z.strictObject({
+  center: z.tuple([coordinate, coordinate]).optional(),
+  kind: z.enum(['auto', 'person', 'subject']).optional(),
+});
+async function focusCapabilities() {
+  return { nativeSubject: await hasNativeAppleVision(), platform: process.platform };
+}
 const selectionSchema = z
   .strictObject({
     activePhotoId: z.string(),
@@ -138,7 +153,26 @@ export async function createStudioServer(options: StudioOptions = {}) {
     const photo = before.photos.find((p) => p.id === before.activePhotoId);
     const recipe = photo && current(before, photo);
     const analysis = photo?.analysis;
-    function prepare(engine: string, result: AgentCommandResult) {
+    async function prepare(engine: string, result: AgentCommandResult) {
+      const target = result.focusTarget;
+      const focus = result.recipePatch?.effects?.focus;
+      // A strength or inversion edit must retain the exact previously selected matte.
+      const retarget =
+        target || focus?.center || focus?.maskRef !== undefined || recipe?.effects.focus.mode !== 'subject';
+      if (photo && retarget && (target?.mode ?? focus?.mode) === 'subject') {
+        const center = target ? target.center : (focus?.center ?? recipe?.effects.focus.center);
+        const kind = target?.kind ?? (/인물|portrait/i.test(request.prompt) ? 'person' : 'auto');
+        // An unavailable helper or a photo with no separable foreground can still
+        // use the on-demand depth pack. Only commit a native key after writing its PNG.
+        const native = (await hasNativeAppleVision())
+          ? await nativeMaskFor(root, photo, { center, kind }).catch(() => undefined)
+          : undefined;
+        if (target) result = resolveFocusTarget(result, photo.id, native?.maskRef);
+        else if (focus) focus.maskRef = native?.maskRef ?? 'depth-' + photo.id;
+      } else if (target) {
+        if (!photo) throw Error('No photo selected');
+        result = resolveFocusTarget(result, photo.id);
+      }
       const plan = planCommand(
         before,
         result,
@@ -152,10 +186,15 @@ export async function createStudioServer(options: StudioOptions = {}) {
       const local = localCommand(request, catalog, dictionary, recipe);
       if (local) return prepare('local', local);
       const provider = request.provider ?? 'auto';
-      if (provider !== 'smart') {
+      if (provider !== 'smart' && (await bridge.status()).available) {
         try {
-          // Keep pixels, photo paths, EXIF and raw histograms out of the prompt.
+          // Only the downsized, metadata-stripped preview goes to the connected CLI.
+          const [image, capabilities] = await Promise.all([
+            photo ? agentPreview(root, photo.path) : undefined,
+            focusCapabilities(),
+          ]);
           const context = {
+            focusCapabilities: capabilities,
             prompt: request.prompt,
             locale: request.locale,
             analysis: analysis && {
@@ -170,7 +209,11 @@ export async function createStudioServer(options: StudioOptions = {}) {
             selection: selection(before),
             catalog: catalog.map(({ kind, id }) => ({ kind, id })),
           };
-          const remote = await bridge.invoke(provider, agentInstructions + '\n' + JSON.stringify(context));
+          const remote = await bridge.invoke(
+            provider,
+            agentInstructions + '\n' + JSON.stringify(context),
+            image,
+          );
           const result = agentCommandResultSchema.parse(remote.result);
           if (result.shortcutId !== undefined) throw Error('Unexpected shortcut');
           const sources = [
@@ -179,7 +222,7 @@ export async function createStudioServer(options: StudioOptions = {}) {
           ];
           if (sources.some((src) => src && !catalog.some((item) => item.kind === 'lut' && item.src === src)))
             throw Error('Unknown LUT');
-          return prepare(remote.engine, result);
+          return await prepare(remote.engine, result);
         } catch {
           // A malformed or unavailable CLI must never commit a partial edit.
         }
@@ -374,19 +417,24 @@ export async function createStudioServer(options: StudioOptions = {}) {
       const url = new URL(req.url!, 'http://localhost'),
         path = url.pathname,
         method = req.method;
-      const mask = path.match(/^\/api\/masks\/([a-zA-Z0-9_-]+)$/);
-      if (mask && (method === 'GET' || method === 'PUT')) {
-        const photo = (await readState(root)).photos.find(
-          (p) => p.id === mask[1] || 'subject-' + p.id === mask[1],
-        );
+      if (method === 'GET' && path === '/api/focus/capabilities') return json(await focusCapabilities());
+      const extraction = path.match(/^\/api\/masks\/([a-zA-Z0-9_-]+)\/extract$/);
+      if (extraction && method === 'POST') {
+        const photo = (await readState(root)).photos.find((p) => p.id === extraction[1]);
         if (!photo) return json({ error: 'Unknown photo' }, 404);
+        const opts = subjectOptionsSchema.parse(await body(req));
+        if (!(await hasNativeAppleVision())) return json({ error: 'Apple Vision unavailable' }, 503);
+        return json(await nativeMaskFor(root, photo, opts));
+      }
+      const mask = path.match(/^\/api\/masks\/([a-zA-Z0-9_-]{1,200})$/);
+      if (mask && (method === 'GET' || method === 'PUT')) {
         if (method === 'GET') {
-          const png = await readMaskPng(root, photo.id);
+          const png = await readMaskPng(root, mask[1]);
           return png ? sendBody('image/png', png) : json({ error: 'Mask not found' }, 404);
         }
         if (Number(req.headers['content-length']) > maskByteLimit)
           return json({ error: 'Mask too large' }, 413);
-        await writeMaskPng(root, photo.id, await bytes(req, maskByteLimit));
+        await writeMaskPng(root, mask[1], await bytes(req, maskByteLimit));
         return json({ ok: true });
       }
       const match = path.match(/^\/api\/photos\/([^/]+)\/(original|thumbnail)$/);

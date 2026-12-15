@@ -2,6 +2,8 @@ import type {
   AddVariant,
   CommandResponse,
   AgentStatus,
+  FocusCapabilities,
+  SubjectOptions,
   HistoryItem,
   CatalogEntry,
   ExportRequest,
@@ -11,6 +13,8 @@ import type {
   StudioState,
   UpdateVariant,
 } from '@lookroom/cli/contract';
+import { recipeForPhoto } from '@lookroom/cli/contract';
+import { extractDepth, packInstalled } from './subjectMask.js';
 import type { Recipe, CommandRequest, ShortcutUpdate, ShortcutDictionary } from '@lookroom/core';
 export { withoutVariant, planCommand, commandResponse } from '@lookroom/cli/contract';
 export type Format = 'xmp' | 'cube';
@@ -24,8 +28,10 @@ export interface StudioAdapter {
   loadState(): StateResult;
   loadHistory?(): Promise<HistoryItem[]>;
   loadCatalog(): Promise<CatalogEntry[]>;
-  loadSubjectMask?(photoId: string): Promise<Blob | null>;
-  saveSubjectMask?(photoId: string, maskPng: Blob): Promise<void>;
+  focusCapabilities?(): Promise<FocusCapabilities>;
+  extractNativeSubjectMask?(photoId: string, opts?: SubjectOptions): Promise<{ maskRef: string }>;
+  loadSubjectMask?(maskRef: string): Promise<Blob | null>;
+  saveSubjectMask?(maskRef: string, maskPng: Blob): Promise<void>;
   loadProxy(id: string): Promise<Blob | ImageData>;
   loadThumbnail(id: string): Promise<Blob>;
   loadLut(name: string): Promise<string>;
@@ -72,6 +78,8 @@ export function createLocalStudioAdapter(base = ''): StudioAdapter {
     updateShortcuts: (input) =>
       input.action === 'delete' ? json('shortcuts', { id: input.id }, 'DELETE') : json('shortcuts', input),
     loadCatalog: async () => (await json('catalog')).items,
+    focusCapabilities: () => json('focus/capabilities'),
+    extractNativeSubjectMask: (id, opts = {}) => json('masks/' + encodeURIComponent(id) + '/extract', opts),
     async loadSubjectMask(id) {
       const res = await fetch(base + '/api/masks/' + encodeURIComponent(id));
       if (res.status === 404) return null;
@@ -80,7 +88,9 @@ export function createLocalStudioAdapter(base = ''): StudioAdapter {
     },
     async saveSubjectMask(id, maskPng) {
       const res = await fetch(base + '/api/masks/' + encodeURIComponent(id), {
-        method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: maskPng,
+        method: 'PUT',
+        headers: { 'Content-Type': 'image/png' },
+        body: maskPng,
       });
       if (!res.ok) throw Error((await res.json()).error);
     },
@@ -132,7 +142,33 @@ export function createLocalStudioAdapter(base = ''): StudioAdapter {
     },
     syncTone: (syncExposure) => json('sync-tone', { syncExposure }),
     history: (action, uiCommandId) => json('history/' + action, { uiCommandId }),
-    exportPhotos: (input) => json('export', input),
+    async exportPhotos(input) {
+      // Synced looks can include photos that were never opened. Prepare the
+      // corresponding maps locally, without starting a new pack download.
+      const state = await loadState();
+      for (const photo of state.photos) {
+        if (
+          input.photoIds
+            ? !input.photoIds.includes(photo.id)
+            : input.all === false && photo.id !== state.activePhotoId
+        )
+          continue;
+        const recipe = input.recipe ?? state.variants.find((v) => v.id === photo.activeVariantId)?.recipe;
+        if (!recipe?.amount) continue;
+        const f = recipeForPhoto(recipe, photo.id).effects.focus;
+        if (!f.amount || !f.maskRef?.startsWith('depth-') || (f.mode !== 'subject' && f.mode !== 'depth'))
+          continue;
+        if ((await this.loadSubjectMask!(f.maskRef)) || !(await packInstalled())) continue;
+        const png = await extractDepth(
+          await this.loadProxy(photo.id),
+          false,
+          () => {},
+          new AbortController().signal,
+        );
+        await this.saveSubjectMask!(f.maskRef, png);
+      }
+      return json('export', input);
+    },
     importRecipe: async (format, content, name) =>
       (await json('convert/' + format, { content, name })).recipe,
     saveRecipe: async (format, recipe) => (await json('convert/' + format, { recipe })).content,

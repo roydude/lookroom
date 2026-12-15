@@ -1,4 +1,4 @@
-import { useState, useRef, type PointerEvent, type ReactNode } from 'react';
+import { useState, useRef, useEffect, type PointerEvent, type ReactNode } from 'react';
 import { RotateCcw, Search, ScanLine, Plus } from 'lucide-react';
 import {
   channels,
@@ -15,12 +15,12 @@ import {
 import type { CatalogEntry, Variant, Photo } from '@lookroom/cli/contract';
 import { i18n, localizedName, diagnosisItems, summary, type Locale, type Labels } from './i18n.js';
 import { mood, actions, nudge } from './controls.js';
+import { FocusControls, type FocusProps } from './Focus.js';
 import { Slider } from './Slider.js';
 import type { StudioAdapter, Format } from './adapter.js';
 const defaults = createDefaultRecipe(),
   bounds = getCapabilities().parameters;
 type Edit = (recipe: Recipe) => void;
-import { FocusControls, type FocusProps } from './Focus.js';
 type Props = FocusProps & {
   locale: Locale;
   photo: Photo;
@@ -180,6 +180,13 @@ function Pro(props: Props & { upload: () => void }) {
   const t = i18n[locale];
   const [channel, setChannel] = useState<(typeof channels)[number]>('orange'),
     [curve, setCurve] = useState<(typeof curves)[number]>('luma');
+  const focusPanel = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (props.subject.state.status === 'needs-download' && focusPanel.current) {
+      focusPanel.current.open = true;
+      focusPanel.current.scrollIntoView({ block: 'nearest' });
+    }
+  }, [props.subject.state.status]);
   const patch = (p: RecipePatch) => edit(mergeRecipe(r, p));
   function sliders(group: string, keys: (keyof Labels)[], labels = keys) {
     const read = (obj: Recipe, key: string) =>
@@ -295,7 +302,7 @@ function Pro(props: Props & { upload: () => void }) {
           );
         })}
       </details>
-      <details>
+      <details ref={focusPanel}>
         <summary>{t.focus}</summary>
         <FocusControls {...props} pro />
       </details>

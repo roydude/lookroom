@@ -43,7 +43,13 @@ export function summarizeRecipeChips(
   if (changes.some(({ path }) => path.startsWith('effects.focus.'))) {
     const { mode, amount, invert } = recipe.effects.focus;
     if (mode !== 'off' && amount) {
-      const label = invert ? ['포커스 아웃', 'Focus-out'] : ['배경 흐리기', 'Background blur'];
+      const label = invert
+        ? ['포커스 아웃', 'Focus-out']
+        : mode === 'subject'
+          ? ['피사체 포커스', 'Subject focus']
+          : mode === 'depth'
+            ? ['깊이 흐리기', 'Depth blur']
+            : ['배경 흐리기', 'Background blur'];
       items.push({ text: label[i] + ' ' + amount, score: amount });
     } else if (before.effects.focus.mode !== 'off' && before.effects.focus.amount) {
       items.push({ text: en ? 'Focus off' : '포커스 끄기', score: before.effects.focus.amount });

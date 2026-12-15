@@ -15,8 +15,8 @@ import {
   Images,
   GalleryHorizontalEnd,
 } from 'lucide-react';
-import { useSubjectMask } from './Focus.js';
-import { mergeRecipe, createDefaultRecipe, type ExportPrefill } from '@lookroom/core';
+import { useFocusMasks } from './Focus.js';
+import { createDefaultRecipe, type ExportPrefill } from '@lookroom/core';
 import type { StudioAdapter } from './adapter.js';
 import { i18n, variantName, type Locale } from './i18n.js';
 import { useWorkspace } from './workspace.js';
@@ -124,18 +124,40 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
   const left = variants.find((v) => v.id === state?.compareTarget),
     right = hover ? variants.find((v) => v.id === hover) : active;
   const grid = state?.compareMode === 'grid';
-  const subject = useSubjectMask(adapter, photoId, variants.some(v=>v.recipe.effects.focus.mode==='subject'));
+  const subject = useFocusMasks(adapter, photoId, variants, active, edit);
+  const [overlay, setOverlay] = useState(false);
   const [picking, setPicking] = useState(false);
   const focusMode = active?.recipe.effects.focus.mode;
   useEffect(() => {
-    if (grid || (focusMode !== 'radial' && focusMode !== 'tilt')) setPicking(false);
+    if (grid || !focusMode || focusMode === 'off') {
+      setPicking(false);
+      setOverlay(false);
+    }
   }, [grid, focusMode]);
-  useEffect(() => setPicking(false), [photoId]);
+  const previousFocus = useRef({ photoId, id: active?.id });
+  useEffect(() => {
+    const previous = previousFocus.current;
+    previousFocus.current = { photoId, id: active?.id };
+    // The first saved edit replaces the temporary draft ID on the same photo.
+    if (previous.photoId === photoId && previous.id === 'draft' && active) return;
+    setPicking(false);
+    setOverlay(false);
+  }, [photoId, active?.id]);
+  function showOverlay(enabled: boolean) {
+    if (enabled && grid) mode(false);
+    setOverlay(enabled);
+  }
   function pick(enabled: boolean) {
     if (enabled && grid) mode(false);
     setPicking(enabled);
   }
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number; anchor: HTMLElement; renaming?: boolean }>();
+  const [menu, setMenu] = useState<{
+    id: string;
+    x: number;
+    y: number;
+    anchor: HTMLElement;
+    renaming?: boolean;
+  }>();
   const closeMenu = useCallback(() => setMenu(undefined), []);
   function openMenu(event: React.MouseEvent, id: string) {
     event.preventDefault();
@@ -183,8 +205,13 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
     };
   }, [photoId, adapter]);
   useEffect(() => {
-    renderer.current?.request(variants, grid ? variants.map((v) => v.id) : [left?.id ?? '', right?.id ?? ''], subject.mask);
-  }, [adapter, photoId, variants, grid, left?.id, right?.id, subject.mask]);
+    renderer.current?.request(
+      variants,
+      grid ? variants.map((v) => v.id) : [left?.id ?? '', right?.id ?? ''],
+      subject.masks,
+      overlay ? active?.id : undefined,
+    );
+  }, [adapter, photoId, variants, grid, left?.id, right?.id, subject.masks, overlay, active?.id]);
   useEffect(() => {
     move(state?.split ?? 0.5);
   }, [state?.split]);
@@ -305,11 +332,23 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
         </div>
         <div className="lr-tools">
           <div className="lr-segment">
-            <button aria-label={t.split} data-tooltip={t.splitTip} aria-pressed={!grid} disabled={!photo} onClick={() => mode(false)}>
+            <button
+              aria-label={t.split}
+              data-tooltip={t.splitTip}
+              aria-pressed={!grid}
+              disabled={!photo}
+              onClick={() => mode(false)}
+            >
               <Columns2 />
               <span>{t.split}</span>
             </button>
-            <button aria-label={t.grid} data-tooltip={t.gridTip} aria-pressed={grid} disabled={!photo} onClick={() => mode(true)}>
+            <button
+              aria-label={t.grid}
+              data-tooltip={t.gridTip}
+              aria-pressed={grid}
+              disabled={!photo}
+              onClick={() => mode(true)}
+            >
               <LayoutGrid />
               <span>{t.grid}</span>
             </button>
@@ -320,10 +359,20 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
           </button>
         </div>
         <div className="lr-tools">
-          <button aria-label={t.undo} data-tooltip={t.undo + ' (⌘Z)'} disabled={!photo} onClick={() => history('undo')}>
+          <button
+            aria-label={t.undo}
+            data-tooltip={t.undo + ' (⌘Z)'}
+            disabled={!photo}
+            onClick={() => history('undo')}
+          >
             <Undo2 />
           </button>
-          <button aria-label={t.redo} data-tooltip={t.redo + ' (⇧⌘Z)'} disabled={!photo} onClick={() => history('redo')}>
+          <button
+            aria-label={t.redo}
+            data-tooltip={t.redo + ' (⇧⌘Z)'}
+            disabled={!photo}
+            onClick={() => history('redo')}
+          >
             <Redo2 />
           </button>
           {adapter.loadHistory && (
@@ -454,10 +503,15 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
               ) : (
                 <Compare
                   key={photo.id}
-                  pickPoint={picking && active ? (center) => {
-                    edit(mergeRecipe(active.recipe, {effects:{focus:{center}}}));
-                    setPicking(false);
-                  } : undefined}
+                  pickPoint={
+                    picking && active
+                      ? (center) => {
+                          void subject.target(active.recipe.effects.focus.mode, center);
+                          setPicking(false);
+                        }
+                      : undefined
+                  }
+                  overlay={overlay && right?.id === active?.id}
                   {...{ photo, frames, locale, left, right, split, setSplit: position, safe, hold }}
                 />
               )}
@@ -545,7 +599,11 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
               photo,
               active,
               recipe: active?.recipe ?? original,
-              subject, picking, pick,
+              subject,
+              picking,
+              pick,
+              overlay,
+              showOverlay,
               edit,
               add: (recipe) => run(() => adapter.addVariant({ photoId, recipe })),
               catalog,

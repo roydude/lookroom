@@ -7,6 +7,8 @@ import {
   srgbToLinear,
   spline,
   computeExposureSyncDelta,
+  focusBlurMap,
+  geometryMap,
 } from '@lookroom/engine';
 import { fixture } from './fixtures.js';
 const base = createDefaultRecipe();
@@ -165,4 +167,143 @@ it('maps a smaller source mask through crop and straighten, including a feathere
   expect(Buffer.from(run(mergeRecipe(left, { effects: focus.effects }))).equals(Buffer.from(run(left)))).toBe(
     false,
   );
+});
+
+it('racks focus between planes, suppresses near/far bleed, and accepts an explicit focus depth', () => {
+  const width = 480,
+    height = 48;
+  const data = checkerboard(width, height);
+  const mask = {
+    width,
+    height,
+    data: Uint8Array.from({ length: width * height }, (_, p) => (p % width < width / 2 ? 255 : 0)),
+  };
+  // Near red and far blue abut. Both should soften when focused in between.
+  for (let p = 0; p < mask.data.length; p++) data[4 * p + (mask.data[p] ? 2 : 0)] = 0;
+  const run = (x: number, focusDepth: number | null = null, mode: 'subject' | 'depth' = 'depth') =>
+    renderRgba8(
+      data,
+      width,
+      height,
+      mergeRecipe(base, {
+        effects: { focus: { mode, amount: 78, center: [x, 0.5], focusDepth, maskRef: 'depth-rack' } },
+      }),
+      { subjectMask: mask },
+    ).data;
+  const near = run(0.25),
+    far = run(0.75),
+    middle = run(0.25, 0.5);
+  expect(near[4 * 120]).toBe(0);
+  expect(far[4 * 120]).toBeGreaterThan(100);
+  expect(near[4 * 360 + 2]).toBeGreaterThan(100);
+  expect(far[4 * 360 + 2]).toBe(0);
+  expect(middle[4 * 238]).toBeGreaterThan(100);
+  expect(middle[4 * 239 + 2]).toBe(0);
+  expect(middle[4 * 240]).toBe(0);
+  expect(middle[4 * 240 + 2]).toBeGreaterThan(100);
+  expect(Buffer.from(run(0.75, null, 'subject')).equals(Buffer.from(far))).toBe(true);
+});
+
+it('uses the 5×5 source neighborhood and the exact cropped field for the overlay', () => {
+  const width = 101,
+    height = 51;
+  const mask = { width, height, data: new Uint8Array(width * height).fill(102) };
+  const center = 25 * width + 50;
+  mask.data[center] = 252;
+  const recipe = mergeRecipe(base, {
+    effects: { focus: { mode: 'depth', amount: 60, focalRange: 0, feather: 35 } },
+  });
+  const overlay = focusBlurMap(width, height, recipe, mask);
+  expect(overlay[0]).toBeCloseTo(150 / 25 / 255 / 0.35, 6);
+  expect(overlay[center]).toBe(1);
+  const inverse = mergeRecipe(recipe, { effects: { focus: { invert: true } } });
+  expect(focusBlurMap(width, height, inverse, mask)[0]).toBeCloseTo(1 - overlay[0], 6);
+  for (const patch of [{ mode: 'off' } as const, { amount: 0 }]) {
+    expect(
+      focusBlurMap(width, height, mergeRecipe(recipe, { effects: { focus: patch } }), mask).every(
+        (x) => x === 0,
+      ),
+    ).toBe(true);
+  }
+  const cropped = mergeRecipe(recipe, {
+    geometry: { straighten: 11, crop: { x: 0.1, y: 0.1, w: 0.6, h: 0.55 } },
+  });
+  const map = geometryMap(width, height, cropped.geometry);
+  expect(focusBlurMap(width, height, cropped, mask)).toHaveLength(map.W * map.H);
+  const x = 12,
+    y = 7;
+  const [u, v] = map.outputPoint((map.sourceX(x, y) + 0.5) / width, (map.sourceY(x, y) + 0.5) / height);
+  expect(u).toBeCloseTo((x + 0.5) / map.W, 10);
+  expect(v).toBeCloseTo((y + 0.5) / map.H, 10);
+  expect(map.outputPoint(1, 1)[0]).toBeGreaterThan(1);
+});
+
+it('widens the optical disc with distance and leaves the selected range sharp', () => {
+  const width = 600,
+    height = 121;
+  const mask = {
+    width,
+    height,
+    data: Uint8Array.from(
+      { length: width * height },
+      (_, p) => [255, 235, 203, 180, 0][Math.floor((p % width) / 120)],
+    ),
+  };
+  const data = Uint8Array.from({ length: width * height * 4 }, (_, i) => (i % 4 === 3 ? 255 : 0));
+  const at = (plane: number, dx = 0) => 4 * (60 * width + plane * 120 + 60 + dx);
+  for (let p = 0; p < 5; p++) data.fill(255, at(p), at(p) + 3);
+  const recipe = mergeRecipe(base, {
+    effects: { focus: { mode: 'depth', amount: 90, center: [0.1, 0.5], focalRange: 24 } },
+  });
+  const blur = focusBlurMap(width, height, recipe, mask);
+  const image = apply(
+    Float32Array.from(data, (x) => x / 255),
+    width,
+    height,
+    recipe,
+    { subjectMask: mask },
+  ).rgba;
+  expect(image[at(0)]).toBe(1);
+  expect(image[at(1)]).toBe(1);
+  expect(blur[at(2) / 4]).toBeLessThan(blur[at(3) / 4]);
+  expect(blur[at(3) / 4]).toBeLessThan(blur[at(4) / 4]);
+  expect(image[at(2)]).toBeGreaterThan(image[at(3)]);
+  expect(image[at(3)]).toBeGreaterThan(image[at(4)]);
+  expect(image[at(2, 16)]).toBe(0);
+  expect(image[at(4, 16)]).toBeGreaterThan(0.005);
+});
+
+it('forms a circular disc and intensifies bright points in linear light without shifting flat colors', () => {
+  const size = 255;
+  const pixel = (x: number, y: number) => 4 * ((127 + y) * size + 127 + x);
+  const data = Float32Array.from({ length: size * size * 4 }, (_, i) => (i % 4 === 3 ? 1 : 0));
+  data.fill(1, pixel(0, 0), pixel(0, 0) + 3);
+  const run = (bokeh: number) =>
+    apply(
+      data,
+      size,
+      size,
+      mergeRecipe(base, {
+        effects: { focus: { mode: 'radial', center: [0, 0], radius: 0.08, amount: 100, bokeh } },
+      }),
+    ).rgba;
+  const plain = run(0),
+    boost = run(100);
+  expect(plain[pixel(10, 0)]).toBeGreaterThan(0.005);
+  expect(plain[pixel(0, 10)]).toBe(plain[pixel(10, 0)]);
+  expect(plain[pixel(10, 10)]).toBeLessThan(plain[pixel(10, 0)] * 0.25);
+  expect(boost[pixel(7, 0)]).toBeGreaterThan(plain[pixel(7, 0)]);
+  data.fill(0.93);
+  expect(run(100).every((x) => Math.abs(x - 0.93) < 1e-5)).toBe(true);
+});
+
+it('does not invent a circular blur or tint before a referenced map is available', () => {
+  const data = checkerboard(80, 48);
+  for (const mode of ['depth', 'subject'] as const) {
+    const recipe = mergeRecipe(base, {
+      effects: { focus: { mode, maskRef: 'depth-waiting', amount: 60, invert: true } },
+    });
+    expect(focusBlurMap(80, 48, recipe).some(Boolean)).toBe(false);
+    expect(Buffer.from(renderRgba8(data, 80, 48, recipe).data).equals(Buffer.from(data))).toBe(true);
+  }
 });

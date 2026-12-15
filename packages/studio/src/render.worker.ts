@@ -1,13 +1,22 @@
-import { applyRecipeToImageData, downscaleImageData, type SubjectMask } from '@lookroom/engine/browser';
+import {
+  applyRecipeToImageData,
+  downscaleImageData,
+  focusBlurMap,
+  type SubjectMask,
+} from '@lookroom/engine/browser';
 import { parseCubeLut, type CubeLut, type Recipe } from '@lookroom/core';
 const luts = new Map<string, CubeLut>();
 const images = new Map<number, ImageData>();
-let subjectMask: SubjectMask | undefined;
-type Job = { subjectMask: SubjectMask | undefined } | { source: Blob | ImageData } | { recipe: Recipe; edge: number; cube?: string };
+const masks = new Map<string, SubjectMask>();
+type Job =
+  | { ref: string; mask?: SubjectMask }
+  | { source: Blob | ImageData }
+  | { recipe: Recipe; edge: number; cube?: string; overlay?: boolean };
 self.onmessage = async ({ data }: MessageEvent<Job>) => {
   try {
-    if ('subjectMask' in data) {
-      subjectMask = data.subjectMask;
+    if ('ref' in data) {
+      if (data.mask) masks.set(data.ref, data.mask);
+      else masks.delete(data.ref);
       return;
     }
     if ('source' in data) {
@@ -29,8 +38,26 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
     const name = recipe.lut.src;
     if (name && cube) luts.set(name, parseCubeLut(cube));
     if (!images.has(edge)) images.set(edge, downscaleImageData(images.get(0)!, edge));
-    const image = applyRecipeToImageData(images.get(edge)!, recipe, {lut:name ? luts.get(name) : undefined,subjectMask});
-    self.postMessage({ image }, { transfer: [image.data.buffer] });
+    const source = images.get(edge)!;
+    const subjectMask = masks.get(recipe.effects.focus.maskRef ?? '');
+    const image = applyRecipeToImageData(source, recipe, {
+      lut: name ? luts.get(name) : undefined,
+      subjectMask,
+    });
+    let overlay: ImageData | undefined;
+    const transfer = [image.data.buffer];
+    if (data.overlay) {
+      const coverage = focusBlurMap(source.width, source.height, recipe, subjectMask);
+      overlay = new ImageData(image.width, image.height);
+      for (let p = 0; p < coverage.length; p++) {
+        overlay.data[4 * p] = 245;
+        overlay.data[4 * p + 1] = 62;
+        overlay.data[4 * p + 2] = 104;
+        overlay.data[4 * p + 3] = 120 * coverage[p];
+      }
+      transfer.push(overlay.data.buffer);
+    }
+    self.postMessage({ image, overlay }, { transfer });
   } catch (error) {
     self.postMessage({ error: String(error) });
   }

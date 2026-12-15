@@ -6,13 +6,20 @@ async function runtimeFile(cache: Cache, url: URL, type: string) {
   let response = await cache.match(url);
   if (!response) {
     response = await fetch(url);
-    if (!response.ok) throw new Error('Subject runtime unavailable');
+    if (!response.ok) throw new Error('Depth runtime unavailable');
     await cache.put(url, response.clone());
   }
   return URL.createObjectURL(new Blob([await response.arrayBuffer()], { type }));
 }
 
-self.onmessage = async ({ data }: MessageEvent<{ source: Blob | ImageData; download: boolean; modelId:string; packCache:string }>) => {
+type Job = {
+  source: Blob | ImageData;
+  download: boolean;
+  modelId: string;
+  packCache: string;
+};
+
+self.onmessage = async ({ data }: MessageEvent<Job>) => {
   try {
     const { env, pipeline, RawImage } = await import('@huggingface/transformers');
     const cache = await caches.open(data.packCache);
@@ -23,31 +30,47 @@ self.onmessage = async ({ data }: MessageEvent<{ source: Blob | ImageData; downl
     const wasm = env.backends.onnx.wasm!;
     wasm.numThreads = 1;
     wasm.wasmPaths = {
-      mjs: await runtimeFile(cache, new URL('../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.mjs', import.meta.url), 'text/javascript'),
-      wasm: await runtimeFile(cache, new URL('../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.wasm', import.meta.url), 'application/wasm'),
+      mjs: await runtimeFile(
+        cache,
+        new URL(
+          '../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.mjs',
+          import.meta.url,
+        ),
+        'text/javascript',
+      ),
+      wasm: await runtimeFile(
+        cache,
+        new URL(
+          '../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.wasm',
+          import.meta.url,
+        ),
+        'application/wasm',
+      ),
     };
-    const remove = await pipeline('background-removal', data.modelId, {
-      dtype: 'fp32',
+    let lastPercent = -1;
+    const estimate = await pipeline('depth-estimation', data.modelId, {
+      dtype: 'q8',
       progress_callback(info) {
-        if (data.download && info.status === 'progress' && info.file.endsWith('.onnx')) {
-          self.postMessage({ status: 'downloading', percent: Math.min(100, Math.floor(info.loaded * 100 / 25888640)) });
+        if (!data.download || info.status !== 'progress' || !info.file.endsWith('.onnx')) return;
+        // Some CDNs omit Content-Length. Transformers then reports total=loaded on each chunk.
+        const percent = Math.min(100, Math.floor((info.loaded * 100) / Math.max(info.total, 27_258_801)));
+        if (percent > lastPercent) {
+          self.postMessage({ status: 'downloading', percent });
+          lastPercent = percent;
         }
       },
     });
     self.postMessage({ status: 'extracting' });
     const source = data.source;
-    const input = source instanceof Blob ? await RawImage.fromBlob(source) : new RawImage(source.data, source.width, source.height, 4);
-    const [result] = await remove(input);
-    const {width, height} = result;
-    const canvas = new OffscreenCanvas(width, height);
-    const ctx = canvas.getContext('2d')!;
-    const pixels = ctx.createImageData(width, height);
-    for (let i = 0; i < pixels.data.length; i += 4) {
-      pixels.data[i] = pixels.data[i+1] = pixels.data[i+2] = result.data[i+3];
-      pixels.data[i+3] = 255;
-    }
-    ctx.putImageData(pixels, 0, 0);
-    self.postMessage(await canvas.convertToBlob({ type: 'image/png' }));
+    const input =
+      source instanceof Blob
+        ? await RawImage.fromBlob(source)
+        : new RawImage(source.data, source.width, source.height, 4);
+    const output = await estimate(input);
+    // The pipeline normalizes relative inverse depth at the original proxy
+    // dimensions. Preserve all 256 distances (near white, far black).
+    const { depth } = Array.isArray(output) ? output[0] : output;
+    self.postMessage(await depth.toBlob('image/png'));
   } catch (error) {
     console.error(error);
     self.postMessage({ status: 'error' });

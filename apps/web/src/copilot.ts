@@ -152,6 +152,7 @@ export async function generateCommand(
   const context = {
     prompt,
     locale,
+    nativeSubject: false,
     telemetry: analysis && {
       sceneHint: analysis.sceneHint,
       meanLuminance: analysis.meanLuminance,
@@ -169,7 +170,7 @@ export async function generateCommand(
       curves,
       colorGrading,
       detail,
-      effects,
+      effects: { ...effects, focus: { ...effects.focus, maskRef: null } },
     },
     presetIds: presets.map((p) => p.id),
     lutPaths: luts.map((l) => l.src),

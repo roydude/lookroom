@@ -522,7 +522,7 @@ it.skipIf(!chrome)(
 );
 
 it.skipIf(!chrome)(
-  'places optical focus on the canvas, resets it in Pro and waits for consent before loading the subject pack',
+  'places optical focus on the canvas, resets it in Pro and waits for consent before loading the depth pack',
   async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'lookroom-focus-'));
     try {
@@ -541,6 +541,9 @@ it.skipIf(!chrome)(
           const page = await browser.newPage();
           page.setDefaultTimeout(6000);
           const loads: string[] = [];
+          await page.route('**/api/focus/capabilities', (route) =>
+            route.fulfill({ json: { nativeSubject: false, platform: 'linux' } }),
+          );
           await page.route(/subject\.worker|transformers\.web|ort-wasm|huggingface\.co/, (route) => {
             loads.push(route.request().url());
             return route.abort();
@@ -556,14 +559,27 @@ it.skipIf(!chrome)(
           const box = (await frame.boundingBox())!;
           await frame.click({ position: { x: box.width / 4, y: box.height * 0.7 } });
           await page.locator('.lr-reticle').waitFor({ state: 'detached' });
-          await expect
-            .poll(focus)
-            .toMatchObject({
-              mode: 'radial',
-              amount: 62,
-              invert: true,
-              center: [expect.closeTo(0.25, 2), expect.closeTo(0.7, 2)],
-            });
+          await expect.poll(focus).toMatchObject({
+            mode: 'radial',
+            amount: 62,
+            invert: true,
+            center: [expect.closeTo(0.25, 2), expect.closeTo(0.7, 2)],
+          });
+          await controls.getByLabel('보케 빛망울').fill('68');
+          const toggle = controls.getByText('초점 영역 보기');
+          await toggle.click();
+          const overlay = page.locator('.lr-frame[data-overlay] canvas').nth(2);
+          await overlay.waitFor();
+          const alpha = await overlay.evaluate((c: HTMLCanvasElement) => {
+            const ctx = c.getContext('2d')!;
+            return [
+              [0.25, 0.7],
+              [0.95, 0.05],
+            ].map(([x, y]) => ctx.getImageData(c.width * x, c.height * y, 1, 1).data[3]);
+          });
+          expect(alpha).toEqual([120, 0]);
+          await toggle.click();
+          await overlay.waitFor({ state: 'detached' });
           await controls.getByText('틸트').click();
           await page.getByRole('button', { name: '고급', exact: true }).click();
           await page.locator('summary').filter({ hasText: '포커스' }).click();
@@ -573,6 +589,19 @@ it.skipIf(!chrome)(
           await expect
             .poll(focus)
             .toMatchObject({ mode: 'tilt', feather: 50, radius: 0.42, center: [0.5, 0.5] });
+          await controls.getByText('깊이', { exact: true }).click();
+          await controls.getByText(/약 25MB/).waitFor();
+          await controls.getByLabel('초점 범위').fill('18');
+          await controls.getByText('초점 위치 지정').click();
+          await frame.click({ position: { x: box.width * 0.67, y: box.height / 3 } });
+          await expect.poll(focus).toMatchObject({
+            mode: 'depth',
+            center: [expect.closeTo(0.67, 2), expect.closeTo(1 / 3, 2)],
+            focusDepth: null,
+            focalRange: 18,
+            bokeh: 68,
+            maskRef: 'depth-' + state.activePhotoId,
+          });
           await controls.getByText('피사체', { exact: true }).click();
           await controls.getByText('다운로드 후 적용').waitFor();
           expect(loads).toEqual([]);
@@ -586,29 +615,37 @@ it.skipIf(!chrome)(
           expect(loads[0]).toContain('subject.worker');
 
           // A mask supplied after the fallback preview must invalidate the worker frame.
-          await expect.poll(focus).toMatchObject({ mode: 'subject' });
+          await expect
+            .poll(focus)
+            .toMatchObject({ mode: 'subject', maskRef: 'depth-' + state.activePhotoId });
           const encoded = await page.evaluate(() => {
             const canvas = document.createElement('canvas');
-            canvas.width = 2;
+            canvas.width = 20;
             canvas.height = 1;
             const ctx = canvas.getContext('2d')!;
-            ctx.fillRect(0, 0, 1, 1);
+            ctx.fillRect(0, 0, 10, 1);
             ctx.fillStyle = 'white';
-            ctx.fillRect(1, 0, 1, 1);
+            ctx.fillRect(10, 0, 10, 1);
             return canvas.toDataURL().split(',')[1];
           });
           await adapter.saveSubjectMask!(
-            state.activePhotoId!,
+            'depth-' + state.activePhotoId,
             new Blob([Uint8Array.from(Buffer.from(encoded, 'base64'))], { type: 'image/png' }),
           );
           const raw = await decodeImageFile(join(cwd, 'sample.jpg'));
           const recipe = (await adapter.loadState()).variants[0].recipe;
           const expected = renderRgba8(raw.data, raw.width, raw.height, recipe, {
-            subjectMask: { width: 2, height: 1, data: Uint8Array.of(0, 255) },
+            subjectMask: { width: 20, height: 1, data: new Uint8Array(20).fill(255, 10) },
           });
           const hash = createHash('sha256').update(expected.data).digest('hex');
           await controls.getByRole('button', { name: 'Retry' }).click();
           await expect.poll(() => previewHash(page), { timeout: 6000 }).toBe(hash);
+          await controls.getByText('Pick focus point').click();
+          await frame.click({ position: { x: box.width * 0.25, y: box.height * 0.5 } });
+          await expect
+            .poll(focus)
+            .toMatchObject({ mode: 'subject', center: [expect.closeTo(0.25, 2), expect.closeTo(0.5, 2)] });
+          await expect.poll(() => previewHash(page)).not.toBe(hash);
           expect(loads).toHaveLength(1);
         } finally {
           await browser.close();
@@ -621,4 +658,65 @@ it.skipIf(!chrome)(
     }
   },
   30000,
+);
+
+it.skipIf(!chrome || process.platform !== 'darwin')(
+  'reselects a native subject on a cropped canvas without requesting a depth download',
+  async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'lookroom-vision-studio-'));
+    try {
+      await copyFile(
+        new URL('../../../apps/web/public/samples/food.jpg', import.meta.url),
+        join(cwd, 'food.jpg'),
+      );
+      expect(await runCli(['init', '--cwd', cwd], { stdout: () => {}, stderr: console.error })).toBe(0);
+      const server = await createStudioServer({ cwd, port: 0, agentPath: '' });
+      try {
+        const adapter = createLocalStudioAdapter(server.url);
+        const state = await adapter.addVariant({ name: '음식' });
+        const active = state.variants[0];
+        await adapter.updateVariant(active.id, { recipe: { geometry: { crop: { x: 0.25, w: 0.5 } } } });
+        const getFocus = async () => (await adapter.loadState()).variants[0].recipe.effects.focus;
+        const browser = await chromium.launch({ executablePath: chrome });
+        try {
+          const page = await browser.newPage();
+          const requests: string[] = [];
+          page.on('request', (r) => requests.push(r.url()));
+          await page.goto(server.url);
+          const controls = page.locator('.lr-focus:visible');
+          await controls.getByText('피사체', { exact: true }).click();
+          await expect
+            .poll(getFocus, { timeout: 15000 })
+            .toMatchObject({ mode: 'subject', maskRef: expect.stringMatching(/^vision-/) });
+          const first = (await getFocus()).maskRef!;
+          await controls.getByText('초점 위치 지정').click();
+          const frame = page.locator('.lr-frame');
+          await frame.locator('.lr-reticle').waitFor();
+          const box = (await frame.boundingBox())!;
+          await frame.click({ position: { x: box.width * 0.3, y: box.height * 0.6 } });
+          await expect.poll(getFocus, { timeout: 6000 }).toMatchObject({
+            mode: 'subject',
+            center: [expect.closeTo(0.4, 2), expect.closeTo(0.6, 2)],
+            maskRef: expect.stringMatching(/^vision-/),
+          });
+          const next = (await getFocus()).maskRef!;
+          expect(next).not.toBe(first);
+          expect(await adapter.loadSubjectMask!(first)).toBeTruthy();
+          expect(await adapter.loadSubjectMask!(next)).toBeTruthy();
+          expect(requests.filter((url) => url.endsWith('/extract'))).toHaveLength(2);
+          expect(requests.some((url) => /subject\.worker|huggingface\.co/.test(url))).toBe(false);
+          expect(await controls.getByText('다운로드 후 적용').count()).toBe(0);
+          await controls.getByText('깊이', { exact: true }).click();
+          await controls.getByText('다운로드 후 적용').waitFor({ timeout: 5000 });
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await server.close();
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+  45000,
 );

@@ -1,8 +1,27 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, mkdtemp, rm, stat } from 'node:fs/promises';
+import { access, lstat, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { basename, delimiter, isAbsolute, join } from 'node:path';
+import { normalizedPhoto } from './vision.js';
+import { atomic, folder } from './workspace.js';
+
+export async function agentPreview(root: string, path: string) {
+  const { size, mtimeMs } = await stat(path);
+  const hash = createHash('sha256')
+    .update(JSON.stringify([path, size, mtimeMs]))
+    .digest('hex')
+    .slice(0, 24);
+  const cache = join(folder(root), 'cache');
+  await mkdir(cache, { recursive: true });
+  if (!(await lstat(cache)).isDirectory()) throw Error('Invalid cache directory');
+  const preview = join(cache, 'preview-' + hash + '.jpg');
+  const saved = await lstat(preview).catch(() => undefined);
+  if (saved && !saved.isFile()) throw Error('Invalid preview');
+  if (!saved) await atomic(preview, await normalizedPhoto(path, 512, 'jpeg'));
+  return preview;
+}
 
 const names = ['codex', 'claude'] as const;
 type Provider = (typeof names)[number];
@@ -23,7 +42,7 @@ async function executable(name: Provider, path: string) {
 function parseOutput(provider: Provider, stdout: string): unknown {
   // Codex emits JSONL events, Claude wraps the final answer in a result object.
   if (provider === 'claude') {
-    const response = JSON.parse(stdout);
+    const response = JSON.parse(stdout.trim().split(/\r?\n/).at(-1)!);
     if (response.is_error) throw Error('Agent failed');
     return typeof response.result === 'string' ? JSON.parse(response.result) : (response.result ?? response);
   }
@@ -38,11 +57,44 @@ function parseOutput(provider: Provider, stdout: string): unknown {
   return typeof answer === 'string' ? JSON.parse(answer) : answer;
 }
 
-function execute(file: string, provider: Provider, input: string, cwd: string, timeoutMs: number) {
+async function execute(
+  file: string,
+  provider: Provider,
+  input: string,
+  cwd: string,
+  timeoutMs: number,
+  preview?: string,
+) {
+  // Keep Claude's file tools disabled. Deliver the preview as an image block via stdin.
+  if (preview && provider === 'claude') {
+    input =
+      JSON.stringify({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: 'image/jpeg',
+                data: (await readFile(preview)).toString('base64'),
+              },
+            },
+            {
+              type: 'text',
+              text:
+                'Attached preview: ' + JSON.stringify('.lookroom/cache/' + basename(preview)) + '\n' + input,
+            },
+          ],
+        },
+      }) + '\n';
+  }
   const args =
     provider === 'codex'
       ? [
           'exec',
+          ...(preview ? ['-i', preview] : []),
           '--json',
           '--skip-git-repo-check',
           '--ephemeral',
@@ -63,8 +115,9 @@ function execute(file: string, provider: Provider, input: string, cwd: string, t
         ]
       : [
           '-p',
-          '--output-format',
-          'json',
+          ...(preview
+            ? ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose']
+            : ['--output-format', 'json']),
           '--tools',
           '',
           '--strict-mcp-config',
@@ -126,14 +179,14 @@ export function createAgentBridge(path = process.env.PATH ?? '', timeoutMs = 30_
       const providers = [...(await installed()).keys()];
       return { available: !!providers.length, providers, active: providers[0] ?? 'smart' };
     },
-    async invoke(provider: Provider | 'auto', input: string) {
+    async invoke(provider: Provider | 'auto', input: string, preview?: string) {
       const files = await installed();
       const active = provider === 'auto' ? files.keys().next().value : provider;
       const file = active && files.get(active);
       if (!active || !file) throw Error('Agent not installed');
       const cwd = await mkdtemp(join(tmpdir(), 'lookroom-agent-'));
       try {
-        const output = await execute(file, active, input, cwd, timeoutMs);
+        const output = await execute(file, active, input, cwd, timeoutMs, preview);
         return { engine: active, result: parseOutput(active, output) };
       } finally {
         await rm(cwd, { recursive: true, force: true });

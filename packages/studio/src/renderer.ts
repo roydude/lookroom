@@ -8,6 +8,7 @@ export interface Frame {
   key: string;
   full: boolean;
   maskVersion?: number;
+  overlay?: ImageData;
 }
 export type Frames = Map<string, Frame>;
 // Keep a single in-flight job and replace the rest on each input event.
@@ -23,8 +24,9 @@ export function createStudioRenderer(
     luts = new Set<string>();
   let stopped = false,
     busy = true;
-  let mask: SubjectMask | undefined, maskVersion = 0;
-  type Task = { variant: Variant; key: string; full: boolean; maskVersion: number };
+  const masks = new Map<string, { mask: SubjectMask; version: number }>();
+  let version = 0;
+  type Task = { variant: Variant; key: string; full: boolean; maskVersion: number; overlay: boolean };
   let queue: Task[] = [],
     current: Task | undefined;
   let settle: ReturnType<typeof setTimeout>;
@@ -33,33 +35,45 @@ export function createStudioRenderer(
     while ((current = queue.shift())) {
       const { variant, key, full } = current,
         old = frames.get(variant.id);
-      if (old?.key === key && old.maskVersion === current.maskVersion && (old.full || !full)) continue;
+      if (
+        old?.key === key &&
+        old.maskVersion === current.maskVersion &&
+        !!old.overlay === current.overlay &&
+        (old.full || !full)
+      )
+        continue;
       busy = true;
       const recipe = variant.recipe,
         name = recipe.lut.src;
       try {
         const cube =
           name && recipe.lut.intensity && !luts.has(name) ? await adapter.loadLut(name) : undefined;
-        if (!stopped) worker.postMessage({ recipe, edge: full ? 0 : 360, cube });
+        if (!stopped) worker.postMessage({ recipe, edge: full ? 0 : 360, cube, overlay: current.overlay });
       } catch (error) {
         finish(undefined, error);
       }
       return;
     }
   };
-  function finish(image?: ImageData, error?: unknown) {
+  function finish(image?: ImageData, error?: unknown, overlay?: ImageData) {
     if (stopped) return;
     const id = current?.variant.id ?? 'original';
     if (image) {
       const name = current?.variant.recipe.lut.src;
       if (name && current?.variant.recipe.lut.intensity) luts.add(name);
-      frames.set(id, { image, maskVersion: current?.maskVersion, key: current?.key ?? id, full: current?.full ?? true });
+      frames.set(id, {
+        image,
+        overlay,
+        maskVersion: current?.maskVersion,
+        key: current?.key ?? id,
+        full: current?.full ?? true,
+      });
       paint(new Map(frames));
     } else fail(error);
     busy = false;
     void next();
   }
-  worker.onmessage = (e) => finish(e.data.image, e.data.error);
+  worker.onmessage = (e) => finish(e.data.image, e.data.error, e.data.overlay);
   worker.onerror = fail;
   adapter
     .loadProxy(photo)
@@ -68,18 +82,28 @@ export function createStudioRenderer(
     })
     .catch(fail);
   return {
-    request(variants: Variant[], visible: string[], subjectMask?: SubjectMask) {
-      // A cached mask can arrive after the first radial preview. Invalidate only
-      // subject frames and send a single copy for all subsequent slider changes.
-      if (mask !== subjectMask) {
-        mask = subjectMask;
-        maskVersion++;
-        worker.postMessage({subjectMask: mask});
+    request(
+      variants: Variant[],
+      visible: string[],
+      loaded: ReadonlyMap<string, SubjectMask> = new Map(),
+      overlayId?: string,
+    ) {
+      // Transfer each map once. Instance changes must not evict another look's depth map.
+      for (const ref of masks.keys()) {
+        if (loaded.has(ref)) continue;
+        masks.delete(ref);
+        worker.postMessage({ ref, mask: undefined });
+      }
+      for (const [ref, mask] of loaded) {
+        if (masks.get(ref)?.mask === mask) continue;
+        masks.set(ref, { mask, version: ++version });
+        worker.postMessage({ ref, mask });
       }
       const tasks = variants.map((variant) => ({
         variant,
         key: JSON.stringify(variant.recipe),
-        maskVersion: variant.recipe.effects.focus.mode === 'subject' ? maskVersion : 0,
+        maskVersion: masks.get(variant.recipe.effects.focus.maskRef ?? '')?.version ?? 0,
+        overlay: variant.id === overlayId,
         full: false,
       }));
       const priority = tasks.filter((t) => visible.includes(t.variant.id));

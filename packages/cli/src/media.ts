@@ -17,7 +17,7 @@ import { synced, recipeToCube, decodeImageFile, renderImageFile } from '@lookroo
 import { searchCatalog, getCatalogItem, presets } from '@lookroom/registry';
 import { subjectMaskFor } from './masks.js';
 import { atomic, folder, readState, statePath } from './workspace.js';
-import type { CatalogEntry, ExportRequest, ManifestItem } from './contract.js';
+import type { CatalogEntry, ExportRequest, ManifestItem, Photo } from './contract.js';
 import { z } from 'zod';
 export async function analyze(path: string) {
   const { data, width, height, metadata, exif } = await decodeImageFile(path);
@@ -247,9 +247,12 @@ export async function batch(
       opts.thumbnail && opts.thumbnail !== 'none' ? [j.outPath, j.thumbnailPath] : [j.outPath],
     ),
   );
-  const ids = new Map<string, string>();
-  if (photos.some((p) => p.recipe.effects.focus.mode === 'subject') && existsSync(statePath(root)))
-    for (const p of (await readState(root)).photos) ids.set(p.path, p.id);
+  const sources = new Map<string, Photo>();
+  if (
+    photos.some((p) => ['subject', 'depth'].includes(p.recipe.effects.focus.mode)) &&
+    existsSync(statePath(root))
+  )
+    for (const p of (await readState(root)).photos) sources.set(p.path, p);
   await mkdir(out, { recursive: true });
   for (const { path, recipe: base, analysis, outPath, thumbnailPath } of jobs) {
     const { recipe, delta } = ref
@@ -260,8 +263,7 @@ export async function batch(
       outPath,
       thumbnailPath,
       lut: await lutFor(root, recipe),
-      subjectMask:
-        recipe.effects.focus.mode === 'subject' ? await subjectMaskFor(root, ids.get(path)) : undefined,
+      subjectMask: await subjectMaskFor(root, recipe, sources.get(path)),
       target: opts.target ?? recipe.export.target,
       format: 'jpeg',
       maxWidth: opts.width ?? recipe.export.maxWidth,

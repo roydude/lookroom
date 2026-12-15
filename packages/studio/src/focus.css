@@ -3,7 +3,9 @@
   padding: 6px 0 2px;
   & > b { display: block; font-size: 13px; margin-bottom: 8px; }
   & .lr-segment { margin-bottom: 5px; }
-  & .lr-segment button { padding: 5px 2px; }
+  & .lr-segment button { padding: 5px 2px; min-width: 0; }
+  & .lr-depth-hint { margin: 6px 0; line-height: 1.5; color: var(--muted); word-break: keep-all; }
+  & .lr-focus-actions .lr-invert { margin-top: 0; }
   & .lr-invert, & .lr-focus-actions { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
   & .lr-invert input { margin: 0; }
   & .lr-focus-actions button { flex: auto; background: var(--shade); justify-content: center; }
@@ -25,9 +27,13 @@
   padding-top: 14px;
   margin-top: 16px;
 }
+.lr .lr-frame[data-overlay],
+.lr .lr-frame[data-picking] {
+  cursor: default;
+  & .lr-divider, & .lr-badge, & canvas:nth-child(2) { visibility: hidden; }
+}
 .lr .lr-frame[data-picking] {
   cursor: crosshair;
-  & .lr-divider, & .lr-badge, & canvas:nth-child(2) { visibility: hidden; }
   & .lr-reticle {
     position: absolute;
     pointer-events: none;

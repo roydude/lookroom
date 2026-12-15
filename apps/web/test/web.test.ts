@@ -1,5 +1,10 @@
 import { expect, it, vi, afterEach } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
+import { packInstalled } from '@lookroom/studio';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import { preview } from 'vite';
 import { BrowserStore } from '../src/storage';
 import {
   createDefaultRecipe,
@@ -367,7 +372,7 @@ it('keeps UI-only actions out of the browser recipe stack and limits the timelin
   expect((await adapter.history('undo')).variants).toEqual(before.variants);
 });
 
-it('persists subject masks separately from edits, scopes them to each export and omits local IDs in shares', async () => {
+it('keeps depth and instance PNGs independent, rebinds depth for each export and omits IDs in shares', async () => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   const adapter = new BrowserStudioAdapter(sample);
   const before = await adapter.loadState();
@@ -382,14 +387,20 @@ it('persists subject masks separately from edits, scopes them to each export and
     ],
     { type: 'image/png' },
   );
-  expect(await adapter.loadSubjectMask('cafe')).toBeNull();
-  await adapter.saveSubjectMask('cafe', png);
+  expect(await adapter.focusCapabilities()).toEqual({
+    nativeSubject: false,
+    platform: 'web',
+  });
+  expect(await adapter.loadSubjectMask('depth-cafe')).toBeNull();
+  await adapter.saveSubjectMask('depth-cafe', png);
+  await adapter.saveSubjectMask('vision-cafe-point', new Blob(['instance']));
   expect((await adapter.loadState()).revision).toBe(before.revision);
   const reopened = new BrowserStudioAdapter(sample);
-  const cached = await reopened.loadSubjectMask('cafe');
+  expect(await (await reopened.loadSubjectMask('vision-cafe-point'))?.text()).toBe('instance');
+  const cached = await reopened.loadSubjectMask('depth-cafe');
   expect(cached?.type).toBe('image/png');
   expect(await cached?.arrayBuffer()).toEqual(await png.arrayBuffer());
-  expect(await reopened.loadSubjectMask('food')).toBeNull();
+  expect(await reopened.loadSubjectMask('depth-food')).toBeNull();
   const { state, engine } = await reopened.runCommand({
     prompt: '인물 모드 50',
     locale: 'ko',
@@ -399,16 +410,14 @@ it('persists subject masks separately from edits, scopes them to each export and
   expect(recipe.effects.focus).toMatchObject({
     mode: 'subject',
     amount: 50,
-    maskRef: 'subject-cafe',
+    maskRef: 'depth-cafe',
   });
   expect(decodeRecipe(encodeRecipe(recipe))?.effects.focus).toMatchObject({
     mode: 'subject',
     maskRef: null,
   });
   const synced = await reopened.syncTone(false);
-  expect(synced.variants.find((v) => v.photoId === 'food')?.recipe.effects.focus.maskRef).toBe(
-    'subject-food',
-  );
+  expect(synced.variants.find((v) => v.photoId === 'food')?.recipe.effects.focus.maskRef).toBe('depth-food');
   const render = vi.spyOn(images, 'renderPhoto').mockResolvedValue({
     main: new Blob(),
     thumb: undefined,
@@ -438,8 +447,91 @@ it('persists subject masks separately from edits, scopes them to each export and
     height: 1,
     data: Uint8Array.of(255, 0),
   });
-  expect(render.mock.calls[1][1].effects.focus.maskRef).toBe('subject-food');
+  expect(render.mock.calls[1][1].effects.focus.maskRef).toBe('depth-food');
   expect(render.mock.calls[1][6]).toBeUndefined();
+  const depth = await reopened.runCommand({
+    prompt: 'depth blur 60',
+    locale: 'en',
+  });
+  const focused = depth.state.variants.find((v) => v.id === depth.state.activeVariantId)!;
+  expect(focused.recipe.effects.focus).toMatchObject({
+    mode: 'depth',
+    amount: 60,
+    maskRef: 'depth-cafe',
+  });
+  await reopened.exportPhotos({ photoIds: ['cafe'] });
+  expect(render.mock.calls[2][6]).toEqual(render.mock.calls[0][6]);
+  expect((await reopened.history('undo')).variants.find((v) => v.id === focused.id)?.recipe).toEqual(recipe);
+});
+
+it('requires the q8 depth model and both configs in the new cache before silent extraction', async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const base = 'https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/';
+  const files = ['config.json', 'preprocessor_config.json', 'onnx/model.onnx'];
+  const open = vi.fn(async () => ({
+    keys: async () => files.map((name) => ({ url: base + name })),
+  }));
+  vi.stubGlobal('caches', { open });
+  expect(await packInstalled()).toBe(false);
+  expect(open).toHaveBeenCalledWith('lookroom-depth-v2-v1');
+  files.push('onnx/model_quantized.onnx');
+  expect(await packInstalled()).toBe(true);
+  files.shift();
+  expect(await packInstalled()).toBe(false);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('uses the AI-selected point for Web focus and keeps local mask references out of BYOK', async () => {
+  vi.stubGlobal('indexedDB', undefined);
+  vi.spyOn(images, 'preview').mockResolvedValue('preview');
+  const adapter = new BrowserStudioAdapter(sample);
+  const before = await adapter.loadState();
+  const id = before.activeVariantId!;
+  const subject = await adapter.updateVariant(id, {
+    recipe: {
+      effects: {
+        focus: { mode: 'subject', amount: 45, maskRef: 'vision-other-point' },
+      },
+    },
+  });
+  expect(subject.variants.find((v) => v.id === id)?.recipe.effects.focus.maskRef).toBe('depth-cafe');
+  const target = {
+    mode: 'depth',
+    center: [0.27, 0.74],
+    amount: 63,
+    focalRange: 14,
+    bokeh: 60,
+  };
+  const fetch = vi.fn().mockResolvedValue(
+    Response.json({
+      content: [
+        {
+          text: JSON.stringify({
+            summary: 'Focus on the front plate',
+            focusTarget: target,
+          }),
+        },
+      ],
+    }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  adapter.commandSettings = { model: 'claude-haiku-4-5', key: 'test' };
+  const { state, engine } = await adapter.runCommand({
+    locale: 'en',
+    prompt: 'Focus on the front plate',
+    forceAi: true,
+  });
+  expect(engine).toBe('byok');
+  expect(state.variants.find((v) => v.id === id)?.recipe.effects.focus).toMatchObject({
+    ...target,
+    maskRef: 'depth-cafe',
+    focusDepth: null,
+  });
+  const text = JSON.parse(fetch.mock.calls[0][1].body).messages[0].content[1].text;
+  expect(text).toContain('"nativeSubject":false');
+  expect(text).not.toMatch(/depth-cafe|vision-other-point/);
+  expect((await adapter.history('undo')).variants).toEqual(subject.variants);
 });
 
 it('renames without changing focus, undoes the rename and hydrates old IndexedDB recipes', async () => {
@@ -500,4 +592,117 @@ it('renders masked subject focus in the browser export worker while preserving f
   const output = postMessage.mock.calls[0][0].image.data;
   expect(output.slice(0, 40)).toEqual(data.slice(0, 40));
   expect(output.slice(-40)).not.toEqual(data.slice(-40));
+
+  const depth = {
+    width: 16,
+    height: 1,
+    data: new Uint8Array(16).fill(255, 0, 8),
+  };
+  for (const mode of ['subject', 'depth'] as const) {
+    const focused = mergeRecipe(recipe, {
+      effects: {
+        focus: {
+          mode,
+          maskRef: 'depth-cafe',
+          center: [0.9, 0.5],
+          focalRange: 20,
+          bokeh: 80,
+        },
+      },
+    });
+    self.onmessage!(
+      new MessageEvent('message', {
+        data: {
+          pixels: { data, width, height },
+          recipe: focused,
+          subjectMask: depth,
+        },
+      }),
+    );
+    const rendered = postMessage.mock.lastCall![0].image.data;
+    expect(rendered.slice(0, 40)).not.toEqual(data.slice(0, 40));
+    expect(rendered.slice(-40)).toEqual(data.slice(-40));
+  }
 });
+
+const chrome = process.env.CHROME_PATH ?? [
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  chromium.executablePath(),
+].find((path) => existsSync(path));
+
+it.skipIf(!chrome)(
+  'Web Subject and Depth share a consent gate, live progress and a reusable tap-to-focus map',
+  async () => {
+    const server = await preview({
+      root: fileURLToPath(new URL('..', import.meta.url)),
+      preview: { host: '127.0.0.1', port: 0 },
+    });
+    try {
+      const browser = await chromium.launch({ executablePath: chrome });
+      try {
+        const page = await browser.newPage();
+        page.setDefaultTimeout(8000);
+        const requests: string[] = [];
+        // Keep the suite offline. The worker stub pauses until progress is observed.
+        let finish!: () => void;
+        const hold = new Promise<void>((resolve) => (finish = resolve));
+        await page.route('**/depth-ready', async (route) => {
+          await hold;
+          await route.fulfill({ status: 204 });
+        });
+        await page.route(/subject\.worker|transformers\.web|ort-wasm|huggingface\.co/, (route) => {
+          requests.push(route.request().url());
+          if (!route.request().url().includes('subject.worker')) return route.abort();
+          return route.fulfill({
+            contentType: 'text/javascript',
+            body: `self.onmessage = async ({ data }) => {
+              if (!data.download || data.packCache !== 'lookroom-depth-v2-v1') throw Error('Invalid job');
+              postMessage({ status: 'downloading', percent: 37 });
+              await fetch('/depth-ready');
+              const canvas = new OffscreenCanvas(16, 1);
+              const ctx = canvas.getContext('2d');
+              ctx.fillRect(0, 0, 8, 1);
+              ctx.fillStyle = 'white';
+              ctx.fillRect(8, 0, 8, 1);
+              postMessage(await canvas.convertToBlob({ type: 'image/png' }));
+            }`,
+          });
+        });
+        await page.goto(server.resolvedUrls!.local[0]);
+        const controls = page.locator('.lr-focus:visible');
+        const button = (name: string) => controls.getByRole('button', { name, exact: true });
+        await button('피사체').click();
+        await controls.getByText(/깊이 포커스 팩이 필요해요/).waitFor();
+        await button('깊이').click();
+        await button('다운로드 후 적용').waitFor();
+        expect(requests).toEqual([]);
+        await page.locator('.lr-language').click();
+        await controls.getByText(/Depth Focus pack required/).waitFor();
+        await button('Download & apply').click();
+        await controls.locator('progress[value="37"]').waitFor();
+        finish();
+        await controls.locator('.lr-pack').waitFor({ state: 'detached' });
+        await button('Focus overlay').click();
+        expect(await button('Focus overlay').getAttribute('aria-pressed')).toBe('true');
+        await button('Pick focus point').click();
+        await page.locator('.lr-reticle').waitFor();
+        await page.locator('.lr-frame').click({ position: { x: 30, y: 60 } });
+        await page.locator('.lr-reticle').waitFor({ state: 'detached' });
+        for (const mode of ['Radial', 'Tilt', 'Subject', 'Depth']) {
+          await button(mode).click();
+          await expect.poll(() => button(mode).getAttribute('aria-pressed')).toBe('true');
+        }
+        await controls.getByLabel('Bokeh').fill('67');
+        await controls.getByLabel('Focal range').fill('21');
+        expect(requests).toHaveLength(1);
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      await server.close();
+    }
+  },
+  30000,
+);

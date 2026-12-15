@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type C
 import { ChevronsLeftRight, Minus, Plus, ChevronLeft, ChevronRight } from 'lucide-react';
 import { clamp, summarizeRecipeChips } from '@lookroom/core';
 import type { Variant, Photo } from '@lookroom/cli/contract';
+import { geometryMap } from '@lookroom/engine/browser';
 import type { Frames } from './renderer.js';
 import { diagnosis, diagnosisItems, i18n, summary, variantName, type Locale } from './i18n.js';
 import { splitKey } from './controls.js';
@@ -22,9 +23,22 @@ type Props = {
   setSplit: (x: number) => void;
   safe: boolean;
   hold: boolean;
+  overlay?: boolean;
   pickPoint?: (center: [number, number]) => void;
 };
-export function Compare({ locale, photo, frames, left, right, split, setSplit, safe, hold, pickPoint }: Props) {
+export function Compare({
+  locale,
+  photo,
+  frames,
+  left,
+  right,
+  split,
+  setSplit,
+  safe,
+  hold,
+  pickPoint,
+  overlay,
+}: Props) {
   const t = i18n[locale],
     orig = frames.get('original')?.image;
   const [pressed, press] = useState(false),
@@ -35,10 +49,10 @@ export function Compare({ locale, photo, frames, left, right, split, setSplit, s
   const a = variantName(left, locale),
     b = variantName(right, locale);
   const only = hold || pressed;
-  const [point, setPoint] = useState<[number,number]>();
-  function coordinates(e: PointerEvent<HTMLDivElement>): [number,number] {
+  const [point, setPoint] = useState<[number, number]>();
+  function coordinates(e: PointerEvent<HTMLDivElement>): [number, number] {
     const box = e.currentTarget.getBoundingClientRect();
-    return [clamp((e.clientX-box.left)/box.width,0,1),clamp((e.clientY-box.top)/box.height,0,1)];
+    return [clamp((e.clientX - box.left) / box.width, 0, 1), clamp((e.clientY - box.top) / box.height, 0, 1)];
   }
   function jump(e: PointerEvent<HTMLDivElement>) {
     const box = e.currentTarget.getBoundingClientRect();
@@ -50,6 +64,14 @@ export function Compare({ locale, photo, frames, left, right, split, setSplit, s
   }
   useEffect(() => () => clearTimeout(timer.current), []);
   if (!orig || !after) return <div className="lr-loading">{photo.error ? t.badImage : t.loading}</div>;
+  const focus = right?.recipe.effects.focus;
+  const map =
+    pickPoint && right && (focus?.mode === 'subject' || focus?.mode === 'depth')
+      ? geometryMap(orig.width, orig.height, right.recipe.geometry)
+      : undefined;
+  const center = focus?.center ?? [0.5, 0.5];
+  const reticle = point ?? (map ? map.outputPoint(center[0], center[1]) : center);
+  const tint = overlay && right && !only ? frames.get(right.id)?.overlay : undefined;
   const ratio = after.width / after.height,
     pct = Math.round((1 - split) * 100);
   const info = diagnosis(photo.analysis, locale),
@@ -60,15 +82,22 @@ export function Compare({ locale, photo, frames, left, right, split, setSplit, s
         <div
           className="lr-frame"
           data-picking={pickPoint ? true : undefined}
+          data-overlay={tint ? true : undefined}
           onPointerLeave={() => setPoint(undefined)}
           style={{ width: 'min(100cqw, ' + ratio * 100 + 'cqh)', aspectRatio: ratio }}
           onPointerDown={(e) => {
             if (!e.isPrimary || e.button !== 0) return;
             if (pickPoint) {
-              pickPoint(coordinates(e));
+              const [u, v] = coordinates(e);
+              if (map) {
+                const x = u * map.W - 0.5,
+                  y = v * map.H - 0.5;
+                pickPoint([(map.sourceX(x, y) + 0.5) / orig.width, (map.sourceY(x, y) + 0.5) / orig.height]);
+              } else pickPoint([u, v]);
               setPoint(undefined);
               return;
             }
+            if (tint) return;
             e.currentTarget.querySelector<HTMLElement>('[role=slider]')?.focus({ preventScroll: true });
             e.currentTarget.setPointerCapture(e.pointerId);
             origin.current = [e.clientX, e.clientY, split];
@@ -93,11 +122,17 @@ export function Compare({ locale, photo, frames, left, right, split, setSplit, s
           <Picture image={after} />
           <Picture image={before} style={{ clipPath: 'inset(0 ' + (1 - split) * 100 + '% 0 0)' }} />
           {only && <Picture image={orig} style={{ objectFit: 'contain' }} />}
+          {tint && <Picture image={tint} style={{ background: 'transparent' }} />}
           {safe && !only && <div className="lr-safe" />}
-          {pickPoint && <div className="lr-reticle" style={{
-            left: (point?.[0] ?? right?.recipe.effects.focus.center[0] ?? 0.5) * 100 + '%',
-            top: (point?.[1] ?? right?.recipe.effects.focus.center[1] ?? 0.5) * 100 + '%'
-          }} />}
+          {pickPoint && (
+            <div
+              className="lr-reticle"
+              style={{
+                left: reticle[0] * 100 + '%',
+                top: reticle[1] * 100 + '%',
+              }}
+            />
+          )}
           <span
             className="lr-badge"
             style={{

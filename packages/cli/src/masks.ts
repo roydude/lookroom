@@ -1,13 +1,19 @@
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, readFile, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import type { SubjectMask } from '@lookroom/engine';
+import type { Recipe } from '@lookroom/core';
+import type { Photo, SubjectOptions, NativeMask } from './contract.js';
+import { recipeForPhoto } from './contract.js';
+import { extractAppleVisionMask, hasNativeAppleVision } from './vision.js';
 import { atomic, folder } from './workspace.js';
 
 export const maskByteLimit = 8 * 1024 * 1024;
 
 async function maskPath(root: string, id: string) {
-  if (!/^[a-zA-Z0-9_-]{1,200}$/.test(id)) throw Error('Invalid photo ID');
+  if (!/^[a-zA-Z0-9_-]{1,200}$/.test(id) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(id))
+    throw Error('Invalid mask reference');
   const directory = join(folder(root), 'masks');
   const stat = await lstat(directory).catch(missing);
   if (stat && !stat.isDirectory()) throw Error('Invalid mask directory');
@@ -19,9 +25,10 @@ function missing(error: NodeJS.ErrnoException) {
   return undefined;
 }
 
-export async function readMaskPng(root: string, photoId: string) {
-  // Use workspace IDs only. A recipe imported from another photo cannot select its mask.
-  for (const id of [photoId, 'subject-' + photoId]) {
+export async function readMaskPng(root: string, maskRef: string) {
+  // Older Studio versions saved subject-<id> as just <id>.
+  const refs = maskRef.startsWith('subject-') ? [maskRef, maskRef.slice(8)] : [maskRef];
+  for (const id of refs) {
     const file = await maskPath(root, id);
     const stat = await lstat(file).catch(missing);
     if (!stat) continue;
@@ -48,12 +55,40 @@ async function decodeMask(png: Buffer): Promise<SubjectMask> {
   return { data: mask, width: info.width, height: info.height };
 }
 
-export async function writeMaskPng(root: string, photoId: string, png: Buffer) {
+export async function writeMaskPng(root: string, maskRef: string, png: Buffer) {
   await decodeMask(png);
-  await atomic(await maskPath(root, photoId), png);
+  await atomic(await maskPath(root, maskRef), png);
 }
 
-export async function subjectMaskFor(root: string, photoId?: string) {
-  const png = photoId && (await readMaskPng(root, photoId));
+export async function subjectMaskFor(root: string, recipe: Recipe, photo?: Photo) {
+  if (!photo) return;
+  const { mode, maskRef, center } = recipeForPhoto(recipe, photo.id).effects.focus;
+  if ((mode !== 'subject' && mode !== 'depth') || !maskRef) return;
+  let png = await readMaskPng(root, maskRef);
+  // A synced look may reach batch export before that photo has been selected.
+  // Never reinterpret an unavailable depth pack as an instance matte.
+  if (!png && mode === 'subject' && !maskRef.startsWith('depth-') && (await hasNativeAppleVision())) {
+    const native = await nativeMaskFor(root, photo, { center }).catch(() => undefined);
+    if (native) png = await readMaskPng(root, native.maskRef);
+  }
   return png ? decodeMask(png) : undefined;
+}
+
+export async function nativeMaskFor(
+  root: string,
+  photo: Photo,
+  options: SubjectOptions,
+): Promise<NativeMask> {
+  const { size, mtimeMs } = await stat(photo.path);
+  const { center = [0.5, 0.5], kind = 'auto' } = options;
+  const hash = createHash('sha256')
+    .update(JSON.stringify([size, mtimeMs, center, kind]))
+    .digest('hex')
+    .slice(0, 20);
+  const maskRef = 'vision-' + photo.id + '-' + hash;
+  const cached = await readMaskPng(root, maskRef);
+  const { width, height } = cached
+    ? await sharp(cached).metadata()
+    : await extractAppleVisionMask(photo.path, await maskPath(root, maskRef), options);
+  return { maskRef, engine: 'apple-vision', width, height };
 }
