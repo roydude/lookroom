@@ -1,203 +1,229 @@
 <div align="center">
-  <img src="./assets/symbol.png" alt="Lookroom Symbol" width="96" height="96" />
+  <img src="./assets/symbol.png" width="80" height="80" alt="" />
   <h1>Lookroom</h1>
-  <p><strong>Keep every pixel true to your photo — natural color grading built with your AI agent.</strong></p>
-  <p>Describe the mood you want in plain language. Lookroom keeps your original files untouched, builds 4 repeatable Lightroom-style looks, and lets you compare and export blog-ready photos in seconds.</p>
+  <p><strong>Tell your AI agent how to grade one photo, compare it with the original and reuse the look across the whole set.</strong></p>
   <p>
-    <code>Local-First CLI &amp; Studio</code>
-    <code>Preview = Export (ΔE = 0.0)</code>
-    <code>Zero-Upload Web Studio</code>
-    <code>MCP + Agent Skill</code>
-    <code>English / 한국어 UI</code>
-  </p>
-  <p>
-    <strong>Language:</strong> English / <a href="./README.ko.md">한국어</a>
+    <a href="#see-it-in-action">Demos</a> ·
+    <a href="#quick-start">Quick start</a> ·
+    <a href="#why-i-built-lookroom">Why Lookroom</a> ·
+    <a href="#studio">Studio</a> ·
+    <a href="#cli-and-mcp">CLI &amp; MCP</a> ·
+    <a href="./README.ko.md">한국어</a>
   </p>
 </div>
 
-<p align="center">
-  <img src="./assets/hero-banner.png" alt="Lookroom Studio Overview (Light & Dark)" width="100%" />
-</p>
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <strong>Talk to your photos</strong><br>
+      “Keep the plate white and the chicken golden.” Ask your coding agent or press <kbd>⌘K</kbd> in Studio. Simple tweaks skip the AI call.
+    </td>
+    <td width="34%" valign="top">
+      <strong>Grade without redrawing</strong><br>
+      The agent writes an editable JSON recipe. Lookroom adjusts light, color and lens blur without inventing new textures or rewriting menu text.
+    </td>
+    <td width="33%" valign="top">
+      <strong>Keep your originals</strong><br>
+      Work locally with no upload. Undo a batch deletion in one step or take your settings to another editor with Lightroom XMP or a 3D LUT.
+    </td>
+  </tr>
+</table>
 
 ## See it in action
 
-<p align="center">
-  <img src="./assets/demo.gif" alt="Lookroom Before/After Split Slider, Variant Grid, Dark Mode & Export Demo" width="100%" />
-</p>
+### Local Studio with a connected agent
+
+Press **⌘K** to open **Chat with AI**. Ask Codex to focus on the person in the middle and warm up the film tones. Watch the background soften as the slider moves.
 
 <p align="center">
-  Drag the <code>&lt; &gt;</code> Before/After slider, compare 4 agent-crafted looks in a synced-zoom 2×2 grid, tweak mood on a 2D pad, switch between English &amp; Korean or Light &amp; Dark themes, and export blog-ready photos in one click.
-  <br />
-  <a href="./docs/PRD.md">Product Spec (PRD)</a> / <a href="./docs/ARCHITECTURE.md">Architecture</a> / <a href="./docs/UX_UI_SPEC.md">UX / UI Spec</a> / <a href="./docs/ROADMAP.md">Roadmap</a>
+  <img src="./assets/demo-studio-en.gif" width="880" alt="Codex adjusts a station portrait in Local Studio. The split view reveals the subject in focus as background blur reaches 46." />
 </p>
 
----
+### From a terminal prompt to a finished photo
 
-## Why Lookroom?
+Attach a photo in your coding agent and ask, “Make the food in this photo look warmer and more appetizing.” The agent can inspect exposure and color, then use Lookroom to apply the adjustments.
 
-You come back from a great café, restaurant, or trip with 15 photos for your blog or review—but harsh indoor yellow lamps, dark shadows, or flat exposure hold them back. Traditionally you hit two walls:
+<p align="center">
+  <img src="./assets/demo-cli-en.gif" width="880" alt="A natural-language food edit in the terminal followed by before-and-after wipes of fried chicken, a portrait and a coast." />
+</p>
 
-1. **Pro tools (Lightroom, Photoshop, Darktable)** bury you in dozens of sliders across every photo.
-2. **Generative AI editors** redraw your pixels—warping food textures, garbling cafe signs and menus, and breaking tonal consistency across a 15-photo post.
+Both animations use original photos and their Lookroom renders. The interactions are condensed for the demos.
 
-**Lookroom solves both:** your existing AI agent (Claude Code, Codex, Antigravity, Cursor) checks lighting and color balance, picks from a curated look catalog, and creates **repeatable, reversible `recipe.json` edits** that never touch your original files. You pick the winner on a clean Before/After slider, nudge Amount or the 2D Mood Pad if needed, and export the whole post with matched brightness and sRGB color management.
+## Quick start
 
----
+### Recommended · Ask your AI agent
 
-## Two ways to use Lookroom
+> [!TIP]
+> Paste this into **Codex, Claude Code, Antigravity or Cursor** with terminal access. When asked for a folder, give its path or say **samples**.
 
-### 1. Local-First OSS (CLI / Local Studio / MCP / Agent Skill)
-
-Built on the **HyperFrames open-source pattern** (one `recipe.json` source of truth, `--json` contracts, `Fix:` recovery hints, visual compare sheets, and shared Human-Agent `history`):
-
-- **Mode A (Agent Autopilot):** Ask *"Grade these 12 cafe photos in a clean white tone with 4 variations"*. Your agent runs `lookroom analyze`, builds 4 looks, visually checks `compare-sheet.png`, and hands you `http://127.0.0.1:4310` to compare and confirm.
-- **Mode B (Guided Recipe):** Ask *"What's wrong with this food photo and how should I grade it?"*. Your agent explains the diagnosis + formula (`Temp -6, Shadows +32, Yellow -30, Food Orange +20`) and outputs a ready-to-apply `recipe.json`.
-
-```bash
-# 1. Initialize a photo workspace
-lookroom init ./seongsu-cafe-post
-
-# 2. Photo check (brightness distribution, color cast, highlight/shadow loss, EXIF, starter suggestion)
-lookroom analyze ./photos/cafe.jpg --json
-
-# 3. Search & install editable presets or 3D LUTs locally
-lookroom catalog --query "white cafe" --json
-lookroom add cafe-clean-white
-
-# 4. Render a labeled comparison sheet (Original + 4 looks) for visual self-check
-lookroom compare ./photos/cafe.jpg \
-  --recipes variants.json \
-  --out .lookroom/compare-sheet.png --json
-
-# 5. Launch Local Studio (Before/After slider, 2x2 grid, 2D Mood Pad, Pro panel)
-lookroom studio --background
-# → http://127.0.0.1:4310
-
-# 6. Agent reads your manual slider tweaks from Studio to continue seamlessly
-lookroom history --since mine --who claude --json
-
-# 7. Sync brightness across the whole post & export for Naver Blog / Instagram
-lookroom export ./photos/*.jpg \
-  --recipe .lookroom/selected.recipe.json \
-  --sync-exposure \
-  --target naver-blog \
-  --width 1200 \
-  --thumbnail 1:1 \
-  --out ./export/
+```text
+Set up https://github.com/roydude/lookroom.git in a new folder on my computer.
+Ask which photo folder to open. If I say “samples”, copy apps/web/public/samples
+to a new demo-photos folder after cloning and use that copy.
+Check for Git, Node.js 22.12+ and pnpm 10.29.3. Clone the repo and run
+pnpm install --frozen-lockfile and pnpm build from the repo root.
+Use the absolute photo folder path for both commands below, replacing PHOTO_DIR.
+node packages/cli/dist/bin.js init "PHOTO_DIR"
+node packages/cli/dist/bin.js studio --cwd "PHOTO_DIR" --background --json
+Give me the Studio URL and photo count. Leave the originals untouched.
 ```
 
-### 2. Zero-Upload Web Studio (`apps/web`)
+### Run Local Studio yourself
 
-No CLI or agent setup required—drop photos straight into your browser:
-
-- **100% Local Processing (Zero Upload):** Photos never leave your device. The exact same Float32 color engine runs inside a browser Web Worker with IndexedDB persistence.
-- **Built-in Web AI Copilot:** Type a mood in English or Korean (`"Warm Kodak Portra film"`, `"식욕 돋우는 맛집"`) to generate 4 tailored looks instantly offline—or optionally connect your own OpenAI, Anthropic, or Gemini key (BYOK; sends only a 512px thumbnail + brightness summary, never originals).
-- **My Recipes & Share Links:** Save your signature tones to IndexedDB and copy `#recipe=...` URLs to share interactive Before/After looks without uploading any photo.
-- **Browser Batch ZIP Export:** Process an entire photo set with Exposure Sync, `966px` / `1200px` Naver Blog sizing, `1:1` / `3:2` cover thumbnails, and automatic GPS removal into a single ZIP download.
-
----
-
-## Exact Preview-to-Export Color Engine (ΔE = 0.0)
-
-A common frustration in photo editors is when browser previews (approximated with CSS/WebGL) look different from the final exported file.
-
-Lookroom runs the **exact same pure TypeScript `Float32Array` color pipeline** in both Node.js CLI and Browser Web Workers—verified across 5 test scenes × complex recipes in real Chromium vs Node with **zero color difference (max ΔE = 0.0)**:
-
-1. **Orientation & Framing:** EXIF auto-orientation, sRGB ⇄ linear float conversion, Straighten (with automatic clean crop), Aspect Ratio Crop (`1:1`, `3:4`, `4:5`, `4:3`, `16:9`, Free).
-2. **Light & Tone:** Natural White Balance (Temp / Tint), Exposure, halo-free Highlights & Shadows recovery, Whites / Blacks, Contrast, and smooth Tone Curves (Luma + R/G/B).
-3. **Local Detail:** Dehaze, Clarity, Texture.
-4. **Selective Color:** 8-Channel Color Mixer (Red, Orange, Yellow, Green, Aqua, Blue, Purple, Magenta), 3-Way Color Grading (Shadows, Midtones, Highlights), **3D LUT (`.cube`) filters**, and skin-safe Vibrance & Saturation.
-5. **Finishing & Master Amount:** Sharpening, repeatable Film Grain, Vignette, Global `Amount` (`0%–150%`), and standard sRGB output.
-
-Lightroom compatibility is built in via `lookroom convert`: **bidirectional Lightroom `.xmp` ⇄ `recipe.json`** and **`recipe.json` → `.cube` 3D LUT export**.
-
----
-
-## Built-in Catalog & Blog Export Presets
-
-- **12 Curated Starter Presets** (bilingual EN/KO metadata):
-  - Flagship 4: `cafe-clean-white`, `food-appetizing-warm`, `film-kodak-portra`, `travel-fuji-fresh`
-  - Scene Variants 8: `food-korean-vivid`, `cafe-wood-cozy`, `dessert-pastel-soft`, `portrait-backlit-airy`, `night-city-cinematic`, `travel-jeju-ocean`, `film-classic-chrome`, `product-clean-review`
-- **3 Built-in 17³ `.cube` 3D LUTs:** `portra-warm.cube`, `fuji-fresh.cube`, `clean-cafe.cube`
-- **Naver Blog (SmartEditor ONE) Export Spec (`--target naver-blog`):** `966px` or `1200px` width (prevents server recompression blur), forced `sRGB` ICC profile, JPEG 88–92%, optional `1:1` or `3:2` cover thumbnail, GPS EXIF stripped by default, and `--sync-exposure` multi-photo brightness matching.
-
----
-
-## Installation & Development
-
-**Prerequisites:** Node.js `20+` and `pnpm` `10+`.
+Use Git, Node.js **22.12+** and pnpm **10.29.3**. On Windows, we recommend WSL because the build uses `chmod`.
 
 ```bash
-# 1. Clone and install dependencies
 git clone https://github.com/roydude/lookroom.git
 cd lookroom
-pnpm install
-
-# 2. Build all workspaces (core, engine, registry, cli, mcp, studio, web)
+pnpm install --frozen-lockfile
 pnpm build
+cp -R apps/web/public/samples ./demo-photos
+node packages/cli/dist/bin.js init ./demo-photos
+node packages/cli/dist/bin.js studio --cwd ./demo-photos
+```
 
-# 3. Run typecheck and automated test suite (incl. Node ⇄ Browser color parity & MCP tests)
-pnpm typecheck
-pnpm test
+In [Local Studio](http://127.0.0.1:4310), click **한 / EN** for English. Select `food.jpg`, press **⌘K** (**Ctrl+K** on Windows/Linux), enter `yellow -20` and press Enter. Drag the divider to compare.
 
-# 4. Run Local Studio on any photo folder
-node packages/cli/dist/bin.js init ./my-photos
-node packages/cli/dist/bin.js studio
+**Using your own photos?** Skip `cp` and replace `./demo-photos` in both commands with your folder path in quotes.
 
-# 5. Or launch the Zero-Upload Web App locally
+### Zero-upload Web Studio
+
+Prefer to edit in your browser without uploading photos? After `pnpm build`, start Web Studio locally from the repo root.
+
+```bash
 pnpm --filter @lookroom/web dev
 ```
 
-### AI Agent Integrations
+Open the URL Vite prints and try a sample or drop in your own photos. **Local smart mode** needs no agent or API key. Check [what leaves your device](#what-leaves-your-device) before connecting AI.
 
-- **Agent Skill (`skills/lookroom/SKILL.md`):** Drop into Claude Code, Codex, Antigravity, or Cursor skills directory for closed-loop diagnosis → tailored looks → visual compare sheet self-check → Studio handoff.
-- **Local `stdio` MCP Server (`lookroom mcp`):** Exposes 8 tools (`analyze_photo`, `search_presets`, `generate_variants`, `render_compare_sheet`, `apply_recipe`, `open_studio`, `get_studio_changes`, `export_photos`) with direct PNG compare-sheet image blocks for vision-capable MCP clients.
+## Why I built Lookroom
+
+When I sit down to write a restaurant review, I might have 15 photos from one meal. The same white plate looks yellow under the lamps and blue by the window. By the time I get one shot right in Lightroom, I still have 14 to go.
+
+I can describe the fix in a sentence. But a generative editor might change the texture of the crust or the lettering on the menu. I want the review to show what I actually ate.
+
+I built Lookroom so the agent could pick the adjustments and I could see exactly what it changed. Once the plate looks white and the chicken still looks golden, I can use that recipe on the rest of the set.
+
+### Four principles
+
+1. **Originals stay untouched.** Each look is a readable JSON recipe. Local Studio keeps edits in `.lookroom/state.json` beside your photos. Use **Copy JSON** and paste the result into a standalone `recipe.json`.
+2. **No generative redraw.** Exposure, curves, selective color, LUTs and lens blur work on the pixels you captured. AI can suggest settings or locate a subject.
+3. **One engine for preview and export.** The [parity test](./packages/engine/test/parity.test.ts) compares Node with a Chromium Web Worker on 5 scenes × 7 recipes. With the same input and recipe, both produced identical RGBA bytes (max **ΔE = 0.0**). Resizing and JPEG compression can change the final file.
+4. **Local processing comes first.** Both Studios render on your device. You decide whether to involve an external AI provider.
+
+### What leaves your device
+
+For fully local edits, disable all three CLIs in Local Studio’s **AI priority** settings or stay in **Local smart mode** on the web. Instant commands skip AI entirely.
+
+When a Studio request goes to a connected CLI or a web provider (OpenAI, Anthropic or Gemini with your own key), it can include your prompt, a preview up to **512 px**, image statistics and current adjustments. The original file stays on your device. A separate coding agent you give file access to follows its own permissions and data settings.
+
+## Studio
+
+### One command bar, two ways to edit
+
+| Try this in Chat with AI | What happens |
+| --- | --- |
+| `yellow -20` or `grid` | Set yellow saturation or switch to the comparison grid locally. |
+| `Warm film tones with soft shadows` | Studio creates one look by default for a new mood. Specific adjustments update the current edit. |
+| `Give me 4 versions with warm film tones` | Ask for 2–4 looks explicitly, then press **G** to compare. |
+| `keep only this variant` or `delete all variants` | Remove other looks or all looks for this photo. The original is always kept. |
+
+The parser checks for a single recognized command before calling an agent. Instant edits spend **0 ms waiting for AI**. Choose **Undo** or **Re-run with AI** in the notification. Retrying undoes the instant edit first.
+
+**My Shortcuts** adds your phrases to the built-in commands. Save a look under a name you’ll remember, or accept a suggestion after using an eligible phrase twice. Deletion commands never become shortcuts.
+
+### Portrait focus
+
+Ask “Focus on the person in the middle” or choose **Focus → Subject → Pick focus point** and click the person. Use **Focus overlay** to inspect the selection and **Focus-out (invert)** to blur the subject instead.
+
+Lookroom keeps bright edge pixels out of the background blur to reduce white halos. In a full-length portrait, the ground near the subject’s feet stays sharper and softens with distance. **Bokeh** controls how strongly bright points stand out as circular discs.
+
+### Compare, organize and export
+
+- Drag the split divider or compare looks in the grid. Fine-tune warmth and brightness on the **Mood** pad. Switch between English and Korean or light and dark themes.
+- Right-click a look to **Rename**, **Duplicate** or **Delete** it. With two or more edits, choose **Select**, use **⌘/Ctrl+click** to toggle individual looks or **Shift+click** for a range. Delete the selection and press **⌘/Ctrl+Z** once to restore the whole group.
+- Open **History** to see who changed what and when in **Applied history**. Use **Sync tone** with optional **Sync exposure** to match the rest of the set.
+- Start with **12 presets and 3 built-in 3D LUTs**. Export sRGB JPEGs with GPS removed by default. Naver Blog offers 966 or 1200 px widths and optional 1:1 or 3:2 cover thumbnails.
+- Web Studio saves edits in IndexedDB. Download a batch as a ZIP or share a recipe link without the photo.
+
+<details>
+<summary>Studio keyboard shortcuts</summary>
+
+| Keys | Action |
+| --- | --- |
+| ⌘/Ctrl+K · ⌘/Ctrl+E | Open chat or export |
+| Hold Space or <kbd>&#92;</kbd> | Show the original |
+| ← / → with the divider focused | Move 2%, or 10% with Shift |
+| Home / End with the divider focused | Home moves to the right edge and End to the left |
+| 1–6 · G · C | Pick a look, toggle the grid, or switch between original and another look for comparison |
+| Delete or Backspace · Esc | Delete selected looks or cancel selection |
+| ⌘/Ctrl+Z · ⌘/Ctrl+Shift+Z | Undo or redo |
+
+</details>
+
+## Supported agents and platforms
+
+Local Studio looks for installed CLIs on your `PATH`. The default fallback order is **Codex → Antigravity → Claude → Local Smart**. Open **Chat with AI → AI priority** to reorder or disable them. Settings live in `.lookroom/agent-settings.json`.
+
+| Agent or platform | How it works |
+| --- | --- |
+| Codex CLI (`codex`) | Install and sign in before starting Studio. |
+| Antigravity CLI (`agy`) | Second choice if Codex is unavailable or fails. |
+| Claude Code (`claude`) | Third choice. If no CLI succeeds, **Local Smart** uses built-in rules and presets. |
+| Cursor or any stdio MCP client | Connect the [MCP server](#cli-and-mcp) directly. Cursor can also run the setup prompt. |
+| macOS 14+ with `swiftc` | Once the [Apple Vision helper](./packages/cli/src/vision.ts) compiles on first use, Apple Silicon Macs can isolate a subject locally in under a second without downloading a separate model. |
+| Windows, Linux, Web Studio and Depth mode on any OS | Choose **Download & apply** to cache the **Depth Anything V2 Small** model (about 25 MB) on first use. Subject mode also uses this model when Vision is unavailable. **Radial** and **Tilt** need no model. |
+
+## CLI and MCP
+
+`init` scans your folder and its `photos/` subfolder. Run it again after adding files. If port 4310 is busy, add `--port 0` to the `studio` command.
+
+Open a second terminal at the repo root to use the sample workspace from [Quick start](#quick-start). Run `add` once to copy the preset into your workspace.
+
+```bash
+node packages/cli/dist/bin.js doctor --cwd ./demo-photos --json
+node packages/cli/dist/bin.js analyze food.jpg --cwd ./demo-photos --locale en --json
+node packages/cli/dist/bin.js catalog --json
+node packages/cli/dist/bin.js add food-appetizing-warm --cwd ./demo-photos
+node packages/cli/dist/bin.js export food.jpg cafe.jpg --cwd ./demo-photos \
+  --recipe .lookroom/presets/food-appetizing-warm.json \
+  --sync-exposure --target naver-blog --width 1200 --out export
+```
+
+Find the JPEGs in `demo-photos/export/`. Use `convert` to move supported Lightroom `.xmp` adjustments or `.cube` LUTs into and out of a recipe. A LUT carries color changes only.
+
+```bash
+node packages/cli/dist/bin.js convert --cwd ./demo-photos --from recipe --to xmp \
+  --in .lookroom/presets/food-appetizing-warm.json --out food.xmp
+```
+
+For an agent-guided workflow, point your agent at the [Lookroom skill](./skills/lookroom/SKILL.md). For a client that accepts `mcpServers` JSON, replace both absolute paths below with your built CLI and initialized photo folder.
 
 ```json
 {
   "mcpServers": {
     "lookroom": {
-      "command": "npx",
-      "args": ["-y", "@lookroom/mcp"]
+      "command": "node",
+      "args": ["/absolute/path/to/lookroom/packages/cli/dist/bin.js", "mcp", "--cwd", "/absolute/path/to/photos"]
     }
   }
 }
 ```
 
----
+<details>
+<summary>All eight MCP tools</summary>
 
-## Project Structure
+| Task | Tools |
+| --- | --- |
+| Inspect photos and presets | `analyze_photo`, `search_presets` |
+| Compare 3–6 looks on a labeled PNG sheet | `generate_variants`, `render_compare_sheet` |
+| Apply a recipe and open Studio | `apply_recipe`, `open_studio` |
+| Read manual changes and export | `get_studio_changes`, `export_photos` |
 
-```text
-lookroom/
-├── packages/
-│   ├── core/        # recipe.json v1 schema, KO/EN summary chips, analyzer, .xmp/.cube converters, history
-│   ├── engine/      # Repeatable Float32 color pipeline (identical Node + Browser) + sharp I/O & compare sheet
-│   ├── registry/    # 12 curated presets & 3 built-in .cube 3D LUTs with bilingual search
-│   ├── cli/         # HyperFrames-style CLI (13 commands) + Local Studio HTTP/WebSocket backend
-│   ├── studio/      # Reusable React + Vite Studio UI (Before/After slider, 2x2 grid, Mood Pad, Pro controls, EN/KO)
-│   └── mcp/         # Lightweight local stdio MCP server (8 tools)
-├── apps/
-│   └── web/         # Zero-Upload Web App (IndexedDB, Web AI Copilot, Share links, ZIP export)
-├── skills/
-│   └── lookroom/    # Agent Skill (SKILL.md + Korean blog style & recipe schema references)
-├── assets/          # Brand symbol, hero banner, and live studio demo GIF
-└── docs/            # PRD, Architecture, UX/UI Spec, References, and Roadmap
-```
+</details>
 
-## Keyboard Shortcuts (Studio)
+## Development
 
-| Shortcut | Action |
-|---|---|
-| `Space` / `\` (Hold) | View full-frame Original |
-| `←` / `→` (`Shift` for 10%) | Move split divider |
-| `Home` / `End` | Jump divider to 0% / 100% |
-| `1` – `6` | Switch between looks 1–6 |
-| `G` | Toggle Split Compare ⇄ 2×2 Survey Grid |
-| `C` | Toggle Original vs Look ⇄ Look A vs B |
-| `Cmd/Ctrl + Z` / `Shift + Z` | Undo / Redo |
-| `Cmd/Ctrl + E` | Open Export modal |
+Run `pnpm typecheck` and `pnpm test` from the repo root. Install Chrome or set `CHROME_PATH` to a Chromium executable to include the browser parity test.
 
-## License
-
-MIT — see [LICENSE](./LICENSE).
+[Architecture](./docs/ARCHITECTURE.md) · [Product spec](./docs/PRD.md) · [Studio design](./docs/UX_UI_SPEC.md) · [Roadmap](./docs/ROADMAP.md) · [MIT license](./LICENSE)

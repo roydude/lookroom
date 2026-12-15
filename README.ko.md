@@ -1,182 +1,230 @@
 <div align="center">
-  <img src="./assets/symbol.png" alt="Lookroom 심볼" width="96" height="96" />
+  <img src="./assets/symbol.png" width="80" height="80" alt="" />
   <h1>Lookroom</h1>
-  <p><strong>사진 모양은 그대로 지키면서, AI와 함께 완성하는 자연스러운 사진 색보정</strong></p>
-  <p>원하는 분위기만 편하게 말해보세요. AI가 원하는 무드에 맞춰 보정안을 제안해드릴게요!</p>
+  <p><strong>AI에게 원하는 색감을 말하고, 마음에 든 보정을 다른 사진에도 한 번에 입혀 보세요.</strong></p>
   <p>
-    <code>내 컴퓨터에서 바로 실행</code>
-    <code>미리보기와 저장 결과 100% 일치</code>
-    <code>서버 업로드 없는 웹 스튜디오</code>
-    <code>MCP &amp; Agent Skill</code>
-    <code>한국어 / English UI</code>
-  </p>
-  <p>
-    <strong>Language:</strong> <a href="./README.md">English</a> / 한국어
+    <a href="#사용-예시">데모</a> ·
+    <a href="#빠른-시작">빠른 시작</a> ·
+    <a href="#lookroom을-만든-이유">만든 이유</a> ·
+    <a href="#스튜디오">스튜디오</a> ·
+    <a href="#cli와-mcp">CLI와 MCP</a> ·
+    <a href="./README.md">English</a>
   </p>
 </div>
 
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <strong>평소 쓰는 말로 보정해요</strong><br>
+      “흰 접시는 하얗게, 튀김은 노릇하게 해줘.” 쓰던 코딩 에이전트에게 부탁하거나 스튜디오에서 <kbd>⌘K</kbd>를 누르세요. 간단한 조절은 오프라인에서도 바로 돼요.
+    </td>
+    <td width="34%" valign="top">
+      <strong>사진을 새로 그리지 않아요</strong><br>
+      AI가 보정값을 고르면 Lookroom이 빛과 색, 배경 흐림을 조절해요. 튀김옷의 질감이나 메뉴판 글자를 새로 만들어 넣지 않아요.
+    </td>
+    <td width="33%" valign="top">
+      <strong>원본은 내 기기에 그대로</strong><br>
+      업로드 없이 보정하고, 보정안을 여러 개 지워도 한 번에 되돌려요. 색감은 JSON, Lightroom XMP, 3D LUT로 옮겨 쓸 수 있어요.
+    </td>
+  </tr>
+</table>
+
+## 사용 예시
+
+### 로컬 스튜디오에서 Codex에 보정 맡기기
+
+**AI 채팅하기 ⌘K**를 눌러 “가운데 인물에 포커스 맞추고 따뜻한 필름 톤으로”라고 입력했어요. 배경 흐리기 값이 올라가면서 인물 뒤로 승강장과 선로가 부드럽게 흐려져요.
+
 <p align="center">
-  <img src="./assets/hero-banner.png" alt="Lookroom Studio 라이트 및 다크 모드 미리보기" width="100%" />
+  <img src="./assets/demo-studio-ko.gif" width="880" alt="스튜디오에서 Codex에 인물 보정을 요청하면 피사체 모드가 켜지고 배경 흐리기가 46까지 올라가는 모습" />
 </p>
 
-## 실제 동작 미리보기
+### 터미널에서 평소 쓰던 에이전트에게 부탁하기
+
+“첨부한 사진의 음식이 더 맛있게 보이도록 수정해줘.” 에이전트가 Lookroom으로 밝기와 색을 분석하고 노출, 그림자, 노란기와 음식색을 조절해요.
 
 <p align="center">
-  <img src="./assets/demo.gif" alt="Lookroom 전후 비교 슬라이더, 2x2 비교 그리드, 다크 모드, 내보내기 데모" width="100%" />
+  <img src="./assets/demo-cli-ko.gif" width="880" alt="터미널에서 음식 사진 보정을 부탁한 뒤 튀김, 인물, 해안 사진의 보정 전후를 차례로 비교하는 모습" />
 </p>
 
-<p align="center">
-  가운데 <code>&lt; &gt;</code> 슬라이더로 보정 전후를 바로 비교하고, 2×2 모아보기와 2D 분위기 패드로 10초 만에 톤을 고른 뒤 네이버 블로그 맞춤 크기로 한 번에 저장할 수 있습니다.
-  <br />
-  <a href="./docs/PRD.md">제품 기획서 (PRD)</a> / <a href="./docs/ARCHITECTURE.md">기술 구조</a> / <a href="./docs/UX_UI_SPEC.md">화면 설계</a> / <a href="./docs/ROADMAP.md">로드맵</a>
-</p>
+두 데모 모두 원본과 Lookroom으로 보정한 사진을 썼어요. 조작 과정은 짧은 애니메이션으로 재구성했어요.
 
----
+## 빠른 시작
 
-## 왜 만들었나요?
+### 추천 · AI 에이전트에게 설치 맡기기
 
-여행이나 맛집을 다녀와 네이버 블로그나 리뷰를 쓰려는데 실내 노란 조명이나 어두운 그림자 때문에 사진이 아쉽게 나올 때, 늘 두 가지 고민에 부딪힙니다.
+> [!TIP]
+> 터미널을 쓸 수 있는 **Codex, Claude Code, Antigravity, Cursor**에 아래 문장을 붙여 넣으세요. 사진 폴더를 물어보면 경로를 알려 주거나 **샘플**이라고 답하세요.
 
-1. **전문 보정 프로그램(Lightroom, Photoshop, Darktable)**: 노출, 하이라이트, 색상별 조절, 밝기 곡선 등 수십 개 슬라이더를 사진 15장마다 일일이 맞추는 피로감이 큽니다.
-2. **이미지 생성형 AI 편집**: 사진을 새로 그려버려 음식 질감이나 간판 글자가 살짝 달라지고, 글 전체 사진의 색감 통일감도 깨집니다.
-
-**Lookroom의 해법:** 이미 쓰고 있는 AI 에이전트(Claude Code, Codex, Antigravity, Cursor)에게 *"성수동 브런치 카페 사진 12장, 노란기 빼고 맛있어 보이게 4가지 버전 뽑아줘"*라고 말해보세요. AI가 사진의 밝기와 색감을 수치로 진단하고, **원본은 그대로 둔 채 보정 설정만 담은 `recipe.json`**을 만듭니다. 음식 모양이나 글자는 1픽셀도 뭉개지지 않으며, 사용자는 로컬 스튜디오에서 전후 슬라이더로 비교하고 강도만 조절해 바로 저장합니다.
-
----
-
-## 두 가지 사용 방식
-
-### 1. 내 컴퓨터에서 쓰는 오픈소스 (CLI / 로컬 스튜디오 / MCP / Agent Skill)
-
-**HyperFrames 오픈소스 방식**(하나의 보정 설정 파일 `recipe.json`, JSON 출력, 오류 해결 안내, 비교 이미지 시각 검수, 사용자와 AI가 함께 쓰는 작업 기록 `history`)을 사진 보정에 맞게 구현했습니다.
-
-- **모드 A (자동 보정 추천):** 사진 진단(`analyze`) → 스타일 카탈로그 탐색(`catalog`) → 보정안 4종 생성 → 비교 이미지(`compare-sheet.png`) 직접 확인 → 로컬 스튜디오(`http://127.0.0.1:4310`) 열기까지 한 번에 진행합니다.
-- **모드 B (보정 가이드 & 수치 제안):** 사진의 조명과 색 치우침 진단, 보정 이유(`색온도 -6, 그림자 +32, 노란기 -30, 음식색(주황) +20`), 바로 적용할 수 있는 `recipe.json`을 제안합니다.
-
-```bash
-# 1. 사진 폴더 준비하기
-lookroom init ./seongsu-cafe-post
-
-# 2. 사진 밝기와 색감 진단 (밝기 분포, 노란기/푸른기, 빛 손실, EXIF, 기본 추천값)
-lookroom analyze ./photos/cafe.jpg --json
-
-# 3. 한국 블로그와 필름 스타일 카탈로그 검색 및 추가
-lookroom catalog --query "화이트톤 카페" --json
-lookroom add cafe-clean-white
-
-# 4. 원본 + 보정안 4개 비교 이미지 만들기 (AI가 결과물을 눈으로 확인하는 용도)
-lookroom compare ./photos/cafe.jpg \
-  --recipes variants.json \
-  --out .lookroom/compare-sheet.png --json
-
-# 5. 로컬 스튜디오 실행 (전후 슬라이더, 2x2 모아보기, 2D 분위기 패드, 세부 조절 패널)
-lookroom studio --background
-# → http://127.0.0.1:4310
-
-# 6. 사용자가 스튜디오에서 바꾼 값을 AI가 읽어 이어서 작업
-lookroom history --since mine --who claude --json
-
-# 7. 포스팅 전체 밝기 통일 + 네이버 블로그 맞춤 크기로 한 번에 저장
-lookroom export ./photos/*.jpg \
-  --recipe .lookroom/selected.recipe.json \
-  --sync-exposure \
-  --target naver-blog \
-  --width 1200 \
-  --thumbnail 1:1 \
-  --out ./export/
+```text
+내 컴퓨터의 새 폴더에 Lookroom을 설치해줘.
+https://github.com/roydude/lookroom.git 에서 받아줘.
+먼저 어떤 사진 폴더를 열지 물어봐. 내가 “샘플”이라고 하면 저장소를 복제한 뒤
+apps/web/public/samples를 새 demo-photos 폴더에 복사해서 그걸 써줘.
+Git, Node.js 22.12 이상, pnpm 10.29.3이 있는지 확인하고 저장소를 복제해줘.
+저장소 루트에서 pnpm install --frozen-lockfile과 pnpm build를 차례로 실행해줘.
+아래 두 명령의 PHOTO_DIR을 같은 사진 폴더의 절대 경로로 바꿔 실행해줘.
+node packages/cli/dist/bin.js init "PHOTO_DIR"
+node packages/cli/dist/bin.js studio --cwd "PHOTO_DIR" --background --json
+원본은 그대로 두고 스튜디오 주소와 불러온 사진 수를 알려줘.
 ```
 
-### 2. 서버 업로드 없는 웹 스튜디오 (`apps/web`)
+### 직접 로컬 스튜디오 실행하기
 
-프로그램이나 AI 에이전트를 설치하지 않아도 브라우저에 사진을 끌어다 놓아 바로 쓸 수 있습니다.
-
-- **사진은 내 기기 밖으로 나가지 않아요:** 원본 사진은 서버로 절대 올라가지 않습니다. CLI와 똑같은 색보정 엔진이 브라우저 안에서 직접 돌아갑니다.
-- **웹 AI 도우미:** 원하는 분위기(`"화이트톤 카페"`, `"코닥 포트라 필름"`, `"제주 청량 바다"`)를 적으면 API 키 없이도 기본 스마트 모드로 보정안 4개를 바로 만들어줍니다. 원하면 OpenAI, Anthropic, Gemini API 키를 연결할 수 있으며, 이때도 최대 512px 미리보기와 밝기 분포 정보만 보냅니다.
-- **내 보정 설정 저장 & 링크 공유:** 마음에 드는 나만의 색감을 브라우저에 저장하고, 사진 없이 `#recipe=...` 링크만 공유해 누구나 전후 비교로 체험할 수 있습니다.
-- **브라우저 일괄 ZIP 저장:** 여러 장의 밝기를 한 번에 맞추고, 네이버 블로그용 `966px` / `1200px` 크기 조절, `1:1` / `3:2` 대표 썸네일 생성, GPS 위치 정보 자동 삭제까지 적용해 ZIP으로 내려받습니다.
-
----
-
-## 미리보기와 저장 결과가 100% 똑같은 색보정 엔진
-
-사진 보정 앱에서 자주 겪는 불편 중 하나는 화면 미리보기와 실제 저장된 사진의 색감이 미묘하게 달라지는 것입니다. Lookroom은 **터미널(Node)과 브라우저에서 완전히 같은 정밀 계산 엔진(`Float32Array`)**을 실행해, Chrome과 Node 간 5개 장면 검증에서 **색 차이 0(ΔE = 0.0)**으로 똑같은 결과를 보장합니다.
-
-1. **기본 정렬과 자르기:** 촬영 방향(EXIF) 자동 회전, 수평 맞추기(검은 여백 없이 자동 정리), 블로그 비율 자르기(`1:1`, `3:4`, `4:5`, `4:3`, `16:9`, 원본).
-2. **밝기와 명암:** 자연스러운 화이트밸런스(색온도, 색조), 노출, 윤곽이 뜨지 않는 하이라이트와 그림자 복구, 흰색과 검정, 대비, 부드러운 밝기 곡선(전체, R, G, B).
-3. **선명함과 질감:** 뿌연 느낌을 걷어내는 안개 제거(Dehaze), 명료도(Clarity), 질감(Texture).
-4. **세밀한 색 조절:** 8가지 색상별 조절(빨강, 주황, 노랑, 초록, 청록, 파랑, 보라, 자홍), 어두운 곳과 중간톤과 밝은 곳별 색감 조절, **3D LUT (`.cube`) 필터 적용**, 피부톤을 자연스럽게 지키는 생동감(Vibrance)과 채도.
-5. **마무리와 전체 강도:** 선명도, 언제나 같은 결로 들어가는 필름 입자, 비네팅, 전체 보정 강도(`0%–150%`), 웹 표준 `sRGB` 저장.
-
-Lightroom과 함께 쓰기 편하도록 `lookroom convert`로 **Lightroom `.xmp` ⇄ `recipe.json` 양방향 변환**과 **`recipe.json` → `.cube` 필터 파일 변환**도 지원합니다.
-
----
-
-## 기본 한국 블로그 스타일 & 네이버 블로그 맞춤 저장
-
-- **기본 스타일 프리셋 12종** (한국어와 영어 지원):
-  - 대표 4가지: `cafe-clean-white`(깨끗한 화이트톤 카페), `food-appetizing-warm`(식욕 돋우는 맛집 보정), `film-kodak-portra`(따뜻한 코닥 포트라 필름), `travel-fuji-fresh`(청량한 일본 후지 감성)
-  - 상황별 8가지: 한식 붉은 요리 선명 톤, 우드톤 감성 카페, 부드러운 파스텔 디저트, 역광 화사한 인물, 선명한 야경 시네마틱, 제주 에메랄드 바다, 후지 클래식 크롬 스냅, 깔끔한 제품 리뷰
-- **기본 `.cube` 필름 필터 3종:** `portra-warm.cube`, `fuji-fresh.cube`, `clean-cafe.cube`
-- **네이버 블로그(스마트에디터 ONE) 맞춤 저장 (`--target naver-blog`):** 본문 가로 `966px` 또는 `1200px`(네이버 자동 재압축으로 화질이 뭉개지는 현상 방지), `sRGB` 색상 유지, JPG 품질 88~92%, `1:1` 또는 `3:2` 대표 썸네일 동시 생성, GPS 위치 정보 기본 삭제, `--sync-exposure`로 글 전체 밝기 통일.
-
----
-
-## 설치 및 개발 실행
-
-**필요 환경:** Node.js `20+`, `pnpm` `10+`
+Git, Node.js **22.12 이상**, pnpm **10.29.3**을 준비하세요. Windows에서는 빌드에 필요한 `chmod`를 쓸 수 있는 WSL을 권해요.
 
 ```bash
-# 1. 저장소 내려받기 및 패키지 설치
 git clone https://github.com/roydude/lookroom.git
 cd lookroom
-pnpm install
-
-# 2. 전체 패키지 빌드 (core, engine, registry, cli, mcp, studio, web)
+pnpm install --frozen-lockfile
 pnpm build
+cp -R apps/web/public/samples ./demo-photos
+node packages/cli/dist/bin.js init ./demo-photos
+node packages/cli/dist/bin.js studio --cwd ./demo-photos
+```
 
-# 3. 타입 검사 및 자동화 테스트 (Node와 브라우저 색 일치, MCP 동작 포함)
-pnpm typecheck
-pnpm test
+[로컬 스튜디오](http://127.0.0.1:4310)에서 `food.jpg`를 고르고 **⌘K**(Windows와 Linux는 **Ctrl+K**)를 누르세요. `노란기 -20`을 입력하고 Enter를 누른 뒤 분할선을 움직여 보세요.
 
-# 4. 내 사진 폴더로 로컬 스튜디오 실행
-node packages/cli/dist/bin.js init ./my-photos
-node packages/cli/dist/bin.js studio
+**내 사진으로 시작하려면** `cp`를 건너뛰고 마지막 두 줄의 `./demo-photos`를 따옴표로 감싼 사진 폴더 경로로 바꾸세요.
 
-# 5. 또는 업로드 없는 웹 스튜디오 로컬 실행
+### 사진 업로드 없이 웹 스튜디오 쓰기
+
+브라우저에서 사진 업로드 없이 보정하려면 `pnpm build`를 마친 뒤 저장소 루트에서 웹 스튜디오를 실행하세요.
+
+```bash
 pnpm --filter @lookroom/web dev
 ```
 
-### AI 에이전트 연동
+Vite가 알려 준 주소를 열고 샘플을 고르거나 사진을 끌어다 놓으세요. **로컬 스마트 모드**는 에이전트나 API 키 없이 작동해요. 외부 AI를 연결하기 전에 [어떤 정보를 보내는지](#ai에-보내는-정보) 확인하세요.
 
-- **Agent Skill (`skills/lookroom/SKILL.md`):** Claude Code, Codex, Antigravity, Cursor 스킬 폴더에 넣으면 사진 진단 → 보정안 4종 생성 → 비교 이미지 시각 확인 → 스튜디오 전달까지 자동으로 이어집니다.
-- **로컬 `stdio` MCP 서버 (`lookroom mcp`):** 8개 도구(`analyze_photo`, `search_presets`, `generate_variants`, `render_compare_sheet`, `apply_recipe`, `open_studio`, `get_studio_changes`, `export_photos`)를 제공하며, 비교 이미지를 바로 반환합니다.
+## Lookroom을 만든 이유
+
+식당에 다녀와서 후기 한 편 쓰려고 사진 15장을 골라 보면, 같은 흰 접시도 조명 아래서는 누렇고 창가에서는 푸르스름해요. Lightroom에서 슬라이더를 이리저리 움직여 한 장을 마음에 들게 맞추고 나면 아직 14장이 남아 있죠.
+
+원하는 보정은 한마디로 설명할 수 있어요. “접시에 비친 노란 조명만 좀 빼고 튀김은 노릇하게 살려 줘.” 그런데 생성형 AI에 사진을 맡겼다가 튀김옷의 결이나 메뉴판 글자까지 달라지면, 그 사진을 후기에 쓰기는 어려워요.
+
+그래서 AI에게는 보정값을 고르는 일만 맡기고 싶었어요. 원본이랑 나란히 보면서 노란기를 조금 더 빼고, 마음에 들면 다른 사진에도 그대로 적용하려고 Lookroom을 만들었어요.
+
+### 네 가지 원칙
+
+1. **원본은 그대로 둬요.** 보정안마다 설정을 JSON으로 기록해요. 로컬 스튜디오에서는 사진 폴더의 `.lookroom/state.json`에 저장하고, **JSON 복사**로 설정을 꺼내 `recipe.json` 파일로 따로 보관할 수도 있어요.
+2. **사진을 새로 그리지 않아요.** AI가 보정값이나 초점을 맞출 위치를 제안해요. Lookroom은 촬영한 사진에 노출, 밝기 곡선, 색상별 조절, LUT와 렌즈 흐림 효과를 적용해요.
+3. **미리보기와 내보내기에 같은 엔진을 써요.** Node와 브라우저의 Web Worker 모두 Float32로 색을 계산해요. [장면 5개와 레시피 7개로 비교한 결과](./packages/engine/test/parity.test.ts), 같은 사진에 같은 설정을 적용했을 때 RGBA 값이 바이트 단위까지 일치했어요(최대 **ΔE = 0.0**). 크기를 바꾸거나 JPEG로 압축하면 차이가 날 수 있어요.
+4. **사진은 내 기기에서 처리해요.** 로컬 스튜디오와 웹 스튜디오 모두 외부 AI를 연결하지 않고 쓸 수 있어요.
+
+### AI에 보내는 정보
+
+외부 AI에 미리보기도 보내고 싶지 않다면 로컬 스튜디오의 **AI 연결 순서**에서 CLI 세 개를 모두 끄세요. 웹에서는 **로컬 스마트 모드**를 쓰면 돼요. **즉시 실행** 명령은 AI를 호출하지 않아요.
+
+로컬 스튜디오는 연결한 CLI에, 웹 스튜디오는 API 키로 설정한 서비스(OpenAI, Anthropic, Gemini)에 요청을 보내요. 이때 요청 문구와 최대 **512px** 미리보기, 사진 분석 결과, 현재 보정값이 함께 전송될 수 있어요. 원본 파일은 기기에 남아요. 터미널에서 별도 에이전트에 파일 접근 권한을 주거나 사진을 직접 첨부하면 해당 에이전트의 설정이 적용돼요.
+
+## 스튜디오
+
+### AI 채팅하기
+
+| 이렇게 입력해 보세요 | 동작 |
+| --- | --- |
+| `노란기 -20` 또는 `그리드` | 노란색 채도를 맞추거나 비교 화면을 바꿔요. 기기에서 바로 실행해요. |
+| `그림자가 부드러운 따뜻한 필름 톤으로` | 새 분위기를 요청하면 기본으로 보정안 하나를 만들어요. 특정 값만 바꿀 땐 현재 보정안을 수정해요. |
+| `따뜻한 필름 톤으로 4가지 버전 만들어줘` | 개수를 지정하면 2~4개를 만들어요. **G**를 눌러 한눈에 비교하세요. |
+| `이 보정안만 남기고 삭제` 또는 `보정안 모두 삭제` | 지금 사진에서 선택한 보정안만 남기거나 보정안을 전부 지워요. 원본은 남아요. |
+
+입력한 문장이 단축 명령과 일치하면 기기에서 바로 처리해요. AI 응답을 기다리는 시간은 **0ms**예요. 결과 알림에서 **되돌리기**를 누르거나 **AI 재분석**을 선택하세요. AI 재분석은 방금 적용한 변경을 되돌린 뒤 같은 요청을 AI에 보내요.
+
+기본 단축 명령 외에 **내 단축 명령**도 만들 수 있어요. 지금 보정에 이름을 붙여 저장하거나, 같은 표현을 두 번 이상 썼을 때 뜨는 등록 제안을 받아들이세요. 삭제 요청은 단축 명령으로 등록하지 않아요.
+
+### 인물에 초점 맞추기
+
+“가운데 인물에 포커스 맞춰줘”라고 요청하거나 **포커스 → 피사체 → 초점 위치 지정**을 누른 뒤 사진에서 인물을 클릭하세요. **초점 영역 보기**로 어디까지 선명한지 확인하고, 피사체 쪽을 흐리고 싶을 때는 **포커스 아웃(반전)**을 켜세요.
+
+밝은 옷의 색이 배경에 번져 흰 테두리가 생기지 않도록 경계 부분을 따로 처리해요. 전신 사진에서는 발밑이 비교적 선명하고 멀어질수록 바닥이 흐려져요. 밤에 찍은 사진은 **보케 빛망울**로 동그랗게 퍼지는 불빛의 강도를 조절해 보세요.
+
+### 보정안 비교부터 내보내기까지
+
+- 분할선으로 전후를 비교하거나 그리드에서 여러 보정안을 펼쳐 보세요. **무드** 패드로 따뜻한 정도와 밝기를 조절해요. 화면은 한국어와 영어, 라이트 모드와 다크 모드를 지원해요.
+- 보정안을 오른쪽 클릭하면 **이름 바꾸기**, **복제**, **삭제**가 나와요. 보정안이 두 개 이상이면 **선택**을 누르거나 **⌘/Ctrl+클릭**으로 하나씩 고르세요. **Shift+클릭**으로 범위를 지정해 한꺼번에 지워도 **⌘/Ctrl+Z** 한 번이면 모두 돌아와요.
+- **기록 → 적용된 기록**에서 누가 언제 무엇을 바꿨는지 확인하세요. 다른 사진에 같은 색감을 입힐 때는 **톤 통일 적용**을 누르세요. 밝기도 맞추려면 **노출 자동 통일**을 켜세요.
+- 기본 프리셋 **12개**와 3D LUT **3개**가 들어 있어요. 내보낸 sRGB JPEG에서는 기본으로 GPS 정보를 지워요. 네이버 블로그용은 가로 966px 또는 1200px로 저장하고 1:1이나 3:2 대표 사진도 함께 만들 수 있어요.
+- 웹 스튜디오는 작업 내용을 브라우저의 IndexedDB에 저장해요. 보정한 사진은 ZIP으로 내려받고 사진 없이 레시피만 링크로 공유할 수 있어요.
+
+<details>
+<summary>스튜디오 단축키</summary>
+
+| 단축키 | 동작 |
+| --- | --- |
+| ⌘/Ctrl+K · ⌘/Ctrl+E | 채팅 열기 · 내보내기 열기 |
+| Space 또는 <kbd>&#92;</kbd> 누르고 있기 | 원본 보기 |
+| 분할선을 선택하고 ← / → | 2%씩 이동, Shift를 함께 누르면 10%씩 이동 |
+| 분할선을 선택하고 Home / End | Home은 오른쪽 끝으로, End는 왼쪽 끝으로 이동 |
+| 1~6 · G · C | 보정안 선택 · 그리드 전환 · 비교 대상을 원본이나 다른 보정안으로 전환 |
+| Delete 또는 Backspace · Esc | 선택한 보정안 삭제 · 선택 취소 |
+| ⌘/Ctrl+Z · ⌘/Ctrl+Shift+Z | 실행 취소 · 다시 실행 |
+
+</details>
+
+## 지원 에이전트와 실행 환경
+
+로컬 스튜디오는 `PATH`에서 실행할 수 있는 CLI를 찾아요. 기본 연결 순서는 **Codex → Antigravity → Claude → Local Smart**예요. **AI 채팅하기 → AI 연결 순서**에서 순서를 바꾸거나 개별 연결을 끌 수 있어요. 설정은 사진 폴더의 `.lookroom/agent-settings.json`에 저장해요.
+
+| 에이전트 또는 환경 | 동작 |
+| --- | --- |
+| Codex CLI (`codex`) | 기본 1순위예요. 스튜디오 실행 전에 설치하고 로그인하세요. |
+| Antigravity CLI (`agy`) | Codex를 쓸 수 없거나 요청이 실패하면 두 번째로 시도해요. |
+| Claude Code (`claude`) | 기본 3순위예요. 세 CLI가 모두 응답하지 못하면 **Local Smart**가 기기에서 규칙과 프리셋으로 처리해요. |
+| Cursor와 stdio MCP 클라이언트 | [MCP 서버](#cli와-mcp)를 직접 연결하세요. Cursor에서도 설치 요청문을 쓸 수 있어요. |
+| macOS 14 이상, `swiftc` 사용 가능 | Apple Silicon Mac에서는 첫 실행 때 [Apple Vision 도구](./packages/cli/src/vision.ts)를 컴파일한 뒤, 별도 모델 다운로드 없이 기기에서 1초 안팎으로 피사체를 분리할 수 있어요. |
+| Windows, Linux, 웹 스튜디오, 모든 OS의 깊이 모드 | 처음 쓸 때 **다운로드 후 적용**을 누르면 Depth Anything V2 Small 모델(약 25MB)을 기기에 저장해요. Apple Vision을 쓸 수 없을 때도 이 모델을 사용해요. **원형**과 **틸트**는 모델 없이 쓸 수 있어요. |
+
+## CLI와 MCP
+
+`init`은 지정한 폴더와 그 안의 `photos/`에서 사진을 찾아요. 사진을 추가하면 `init`을 다시 실행하세요. 4310 포트를 이미 쓰고 있다면 `studio` 명령에 `--port 0`을 붙이세요.
+
+[빠른 시작](#빠른-시작)에서 만든 샘플 폴더로 실습하려면 저장소 루트에서 터미널을 하나 더 여세요. 프리셋을 복사하는 `add`는 한 번만 실행하세요.
+
+```bash
+node packages/cli/dist/bin.js doctor --cwd ./demo-photos --json
+node packages/cli/dist/bin.js analyze food.jpg --cwd ./demo-photos --locale ko --json
+node packages/cli/dist/bin.js catalog --json
+node packages/cli/dist/bin.js add food-appetizing-warm --cwd ./demo-photos
+node packages/cli/dist/bin.js export food.jpg cafe.jpg --cwd ./demo-photos \
+  --recipe .lookroom/presets/food-appetizing-warm.json \
+  --sync-exposure --target naver-blog --width 1200 --out export
+```
+
+`demo-photos/export/`에 JPEG 두 장이 생겨요. `convert`로 Lightroom `.xmp`에서 지원하는 보정값이나 `.cube` LUT를 레시피로 가져오거나 다시 내보낼 수 있어요. LUT에는 색 변환만 담겨요.
+
+```bash
+node packages/cli/dist/bin.js convert --cwd ./demo-photos --from recipe --to xmp \
+  --in .lookroom/presets/food-appetizing-warm.json --out food.xmp
+```
+
+에이전트에게 진단부터 보정안 비교까지 맡기려면 [Lookroom 스킬](./skills/lookroom/SKILL.md)을 읽어 달라고 하세요. `mcpServers` 형식의 JSON 설정을 쓰는 클라이언트라면 아래 두 경로를 빌드한 CLI와 초기화한 사진 폴더의 절대 경로로 바꾸세요.
 
 ```json
 {
   "mcpServers": {
     "lookroom": {
-      "command": "npx",
-      "args": ["-y", "@lookroom/mcp"]
+      "command": "node",
+      "args": ["/absolute/path/to/lookroom/packages/cli/dist/bin.js", "mcp", "--cwd", "/absolute/path/to/photos"]
     }
   }
 }
 ```
 
----
+<details>
+<summary>MCP 도구 8개 보기</summary>
 
-## 단축키 (Lookroom Studio)
+| 작업 | 도구 |
+| --- | --- |
+| 사진 분석과 프리셋 검색 | `analyze_photo`, `search_presets` |
+| 보정안 3~6개 생성과 비교용 PNG 만들기 | `generate_variants`, `render_compare_sheet` |
+| 레시피 적용과 스튜디오 열기 | `apply_recipe`, `open_studio` |
+| 스튜디오 변경 사항 확인과 사진 내보내기 | `get_studio_changes`, `export_photos` |
 
-| 단축키 | 동작 |
-|---|---|
-| `Space` / `\` (누르고 있기) | 전체 화면으로 원본 바로 보기 |
-| `←` / `→` (`Shift` 함께 누르면 10%) | 비교 기준선 이동 |
-| `Home` / `End` | 비교 기준선 0% / 100% 이동 |
-| `1` ~ `6` | 보정안 1~6번 바로 전환 |
-| `G` | 분할 비교 ⇄ 2×2 모아보기 전환 |
-| `C` | 원본 vs 보정안 ⇄ 보정안 A vs B 비교 전환 |
-| `Cmd/Ctrl + Z` / `Shift + Z` | 실행 취소 / 다시 실행 |
-| `Cmd/Ctrl + E` | 내보내기 창 열기 |
+</details>
 
-## 라이선스
+## 개발과 문서
 
-MIT — 자세한 내용은 [LICENSE](./LICENSE)를 확인하세요.
+저장소 루트에서 `pnpm typecheck`와 `pnpm test`를 실행하세요. 브라우저 색상 일치 테스트까지 돌리려면 Chrome을 설치하거나 `CHROME_PATH`에 Chromium 실행 파일 경로를 지정하세요.
+
+[기술 구조](./docs/ARCHITECTURE.md) · [제품 기획서](./docs/PRD.md) · [화면 설계](./docs/UX_UI_SPEC.md) · [로드맵](./docs/ROADMAP.md) · [MIT 라이선스](./LICENSE)
