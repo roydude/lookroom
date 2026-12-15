@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readFile, realpath } from 'node:fs/promises';
 import { existsSync, watch } from 'node:fs';
@@ -6,11 +7,28 @@ import { join, resolve, extname, sep } from 'node:path';
 import sharp from 'sharp';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
-import { mergeRecipe, validateRecipe, recipeSchema, type RecipePatch } from '@lookroom/core';
+import {
+  agentCommandResultSchema,
+  agentInstructions,
+  commandRequestSchema,
+  localCommand,
+  mergeRecipe,
+  recipeSchema,
+  shortcutUpdateSchema,
+  smartCommand,
+  updateDictionary,
+  validateRecipe,
+  type AgentCommandResult,
+  type RecipePatch,
+  type ShortcutDictionary,
+} from '@lookroom/core';
 import { decodeImageFile } from '@lookroom/engine';
+import { createAgentBridge } from './agent.js';
+import { commandResponse, planCommand } from './contract.js';
 import { analyze, batch, convert, cubeText, exportSchema, items, synced } from './media.js';
 import {
   applyEdits,
+  changeShortcuts,
   deleteVariant,
   current,
   edit,
@@ -18,10 +36,12 @@ import {
   makeVariant,
   mutate,
   readState,
+  readShortcuts,
   register,
   rewind,
   select,
   selected,
+  selection,
   variant,
   discover,
 } from './workspace.js';
@@ -88,12 +108,109 @@ export interface StudioOptions {
   port?: number;
   host?: string;
   dist?: string;
+  /** Override CLI lookup directories. An empty PATH keeps Studio offline. */
+  agentPath?: string;
+  agentTimeoutMs?: number;
 }
 export async function createStudioServer(options: StudioOptions = {}) {
   const root = discover(options.root ?? options.cwd ?? process.cwd()),
     host = options.host ?? '127.0.0.1',
     dist = options.dist ?? studioBundle();
   let last = await readState(root);
+  const bridge = createAgentBridge(options.agentPath, options.agentTimeoutMs);
+  async function runCommand(data: unknown) {
+    const request = commandRequestSchema.parse(data);
+    const [before, catalog, dictionary] = await Promise.all([
+      hydrate(root),
+      items(root),
+      readShortcuts(root),
+    ]);
+    if (
+      (request.photoId !== undefined && request.photoId !== before.activePhotoId) ||
+      (request.activeVariantId !== undefined && request.activeVariantId !== before.activeVariantId)
+    )
+      throw Error('Selection changed');
+    const photo = before.photos.find((p) => p.id === before.activePhotoId);
+    const recipe = photo && current(before, photo);
+    const analysis = photo?.analysis;
+    function prepare(engine: string, result: AgentCommandResult) {
+      const plan = planCommand(
+        before,
+        result,
+        catalog,
+        randomUUID,
+        (r, ref, target) => synced(r, ref, target).recipe,
+      );
+      return { engine, result, plan };
+    }
+    async function resolveCommand() {
+      const local = localCommand(request, catalog, dictionary, recipe);
+      if (local) return prepare('local', local);
+      const provider = request.provider ?? 'auto';
+      if (provider !== 'smart') {
+        try {
+          // Keep pixels, photo paths, EXIF and raw histograms out of the prompt.
+          const context = {
+            prompt: request.prompt,
+            locale: request.locale,
+            analysis: analysis && {
+              sceneHint: analysis.sceneHint,
+              meanLuminance: analysis.meanLuminance,
+              colorCast: analysis.colorCast,
+              clipping: analysis.clipping,
+              tonalDistribution: analysis.tonalDistribution,
+              saturation: analysis.saturation,
+            },
+            recipe,
+            selection: selection(before),
+            catalog: catalog.map(({ kind, id }) => ({ kind, id })),
+          };
+          const remote = await bridge.invoke(provider, agentInstructions + '\n' + JSON.stringify(context));
+          const result = agentCommandResultSchema.parse(remote.result);
+          if (result.shortcutId !== undefined) throw Error('Unexpected shortcut');
+          const sources = [
+            result.recipePatch?.lut?.src,
+            ...(result.createVariants ?? []).map((r) => r.lut.src),
+          ];
+          if (sources.some((src) => src && !catalog.some((item) => item.kind === 'lut' && item.src === src)))
+            throw Error('Unknown LUT');
+          return prepare(remote.engine, result);
+        } catch {
+          // A malformed or unavailable CLI must never commit a partial edit.
+        }
+      }
+      return prepare(
+        provider === 'smart' ? 'smart' : 'smart-fallback',
+        smartCommand(request, catalog, analysis, recipe),
+      );
+    }
+    // Resolve outside the workspace lock. A slow CLI must not block ordinary edits.
+    const { engine, result, plan } = await resolveCommand();
+    const id = randomUUID();
+    let response: ReturnType<typeof commandResponse>;
+    const respond = (state: StudioState) => (latest: ShortcutDictionary) => {
+      response = commandResponse(state, result, request, engine, plan.changed, latest, id);
+      return response.dictionary;
+    };
+    if (plan.changed) {
+      await mutate(
+        root,
+        (s) => {
+          if (s.revision !== before.revision) throw Error('Workspace changed');
+          Object.assign(s, plan.state);
+          return { edits: plan.edits, usageId: engine === 'local' ? undefined : id, shortcuts: respond(s) };
+        },
+        'agent',
+      );
+    } else {
+      const state = plan.history
+        ? await rewind(root, plan.history, 'agent', before.revision)
+        : await readState(root);
+      if (!plan.history && state.revision !== before.revision) throw Error('Workspace changed');
+      await changeShortcuts(root, respond(state));
+    }
+    return response!;
+  }
   const ws = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   function send(client: WebSocket, message: ServerMessage) {
     if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message));
@@ -241,6 +358,8 @@ export async function createStudioServer(options: StudioOptions = {}) {
       const match = path.match(/^\/api\/photos\/([^/]+)\/(original|thumbnail)$/);
       if (method === 'GET') {
         if (path === '/api/state') return json(await hydrate(root));
+        if (path === '/api/agent/status') return json(await bridge.status());
+        if (path === '/api/shortcuts') return json(await readShortcuts(root));
         if (path === '/api/catalog') return json({ items: await items(root) });
         if (match) {
           const p = selected(await readState(root), match[1]);
@@ -280,6 +399,18 @@ export async function createStudioServer(options: StudioOptions = {}) {
           };
           return sendBody(mime[extname(file)] ?? 'application/octet-stream', await readFile(file));
         }
+      }
+      if (method === 'POST' && path === '/api/agent/command') {
+        const result = await runCommand(await body(req));
+        notify(result.state);
+        return json(result);
+      }
+      if ((method === 'POST' || method === 'DELETE') && path === '/api/shortcuts') {
+        const input = await body(req);
+        const update = shortcutUpdateSchema.parse(
+          method === 'DELETE' ? { action: 'delete', id: input.id } : input,
+        );
+        return json(await changeShortcuts(root, (dict) => updateDictionary(dict, update, randomUUID())));
       }
       if (method === 'PUT' && path === '/api/state/selection')
         return json(await dispatch({ type: 'selection', selection: await body(req) }));

@@ -3,9 +3,6 @@
   align-items: center;
   gap: 2px;
 }
-.lr .web-tools > button:first-child {
-  color: var(--focus);
-}
 .lr .web-drawer,
 .lr .web-drop {
   position: fixed;
@@ -34,27 +31,22 @@
   gap: 12px;
 }
 .lr .web-drawer input,
-.lr .web-drawer select {
+.lr .web-settings select,
+.lr .web-settings input {
   width: 100%;
   border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--base);
   padding: 10px;
 }
-.lr .web-drawer details > * + * {
+.lr .web-settings > * + * {
   margin-top: 10px;
 }
-.lr .web-drawer summary {
-  cursor: pointer;
-  color: var(--muted);
-  font-size: 12px;
-}
-.lr .web-drawer summary.web-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+.lr .web-settings p {
+  word-break: keep-all;
 }
 .lr .web-status {
+  margin-left: 7px;
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
@@ -66,16 +58,6 @@
 }
 .lr .web-drawer button.lr-primary {
   padding: 10px;
-}
-.lr .web-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-.lr .web-chips button {
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  font-size: 12px;
 }
 .lr button.web-saved {
   display: block;
@@ -101,12 +83,11 @@
   color: var(--focus);
 }
 @media (max-width: 1230px) {
-  .lr .web-tools > button:not(:first-child) span {
+  .lr .web-tools > button span {
     display: none;
   }
 }
 @media (max-width: 1100px) {
-  .lr .web-tools > button span,
   .lr .lr-count {
     display: none;
   }

@@ -1,6 +1,6 @@
 import { expect, it, vi, afterEach } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
-import { analyzeRgbaBuffer, parseCubeLut, validateRecipe } from '@lookroom/core';
+import { analyzeRgbaBuffer, parseCubeLut, promotionCandidates, validateRecipe } from '@lookroom/core';
 import { presets, luts } from '@lookroom/registry';
 import { unzipSync } from 'fflate';
 import { BrowserStudioAdapter } from '../src/browserAdapter';
@@ -8,6 +8,7 @@ import { localCopilot, generate, parseSuggestions } from '../src/copilot';
 import { labels } from '../src/i18n';
 import { decodeRecipe, encodeRecipe } from '../src/share';
 import { buildZip } from '../src/images';
+import * as images from '../src/images';
 
 function scene(...pixels: number[][]) {
   return analyzeRgbaBuffer(new Uint8Array(pixels.flatMap((pixel) => [...pixel, 255])), pixels.length, 1);
@@ -20,7 +21,10 @@ const sample = async (name: string) => {
   const original = new Blob([name]);
   return { original, thumbnail: original, proxy: original, analysis: name === 'cafe' ? neutral : dark };
 };
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it('matches bilingual prompts and produces four distinct validated looks', () => {
   for (const locale of ['ko', 'en'] as const)
@@ -144,3 +148,144 @@ it('reopens persisted assets, variants, LUTs and signatures using IndexedDB', as
 });
 it('maintains locale key parity', () =>
   expect(Object.keys(labels.ko).sort()).toEqual(Object.keys(labels.en).sort()));
+
+it('runs instant commands in memory and only prefills export, even with a remote model selected', async () => {
+  vi.stubGlobal('indexedDB', undefined);
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const adapter = new BrowserStudioAdapter(sample);
+  adapter.commandSettings = { model: 'gpt-4o-mini', key: 'test' };
+  const save = vi.spyOn(adapter, 'exportPhotos');
+  const before = await adapter.loadState();
+  const request = (prompt: string) => adapter.runCommand({ locale: 'ko', prompt });
+  const grid = await request('그리드');
+  expect(grid).toMatchObject({ engine: 'local', state: { compareMode: 'grid' } });
+  const result = await request('보정 강도 70%');
+  expect(result.engine).toBe('local');
+  expect(result.state.variants.find((v) => v.id === before.activeVariantId)?.recipe.amount).toBe(0.7);
+  const prefill = await request('네이버 블로그 966 내보내기');
+  expect(prefill.exportPrefill).toMatchObject({ target: 'naver-blog', width: 966 });
+  expect(prefill.state.revision).toBe(result.state.revision);
+  expect(save).not.toHaveBeenCalled();
+  expect((await request('undo')).state.variants).toEqual(before.variants);
+  expect((await request('redo')).state.variants).toEqual(result.state.variants);
+  await adapter.updateShortcuts({ action: 'save', phrase: '내 기본값', recipePatch: { amount: 0.5 } });
+  expect((await request('내 기본값')).dictionary.shortcuts[0].hits).toBe(1);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('persists normalized shortcut execution, usage and deletion across IndexedDB sessions', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const adapter = new BrowserStudioAdapter(sample);
+  const saved = await adapter.updateShortcuts({
+    action: 'save',
+    phrase: 'My Sunday',
+    recipePatch: { light: { shadows: 23 } },
+  });
+  const fresh = new BrowserStudioAdapter(sample);
+  const ran = await fresh.runCommand({ locale: 'en', prompt: '  my    SUNDAY  ' });
+  expect(ran.engine).toBe('local');
+  expect(ran.state.variants.find((v) => v.id === ran.state.activeVariantId)?.recipe.light.shadows).toBe(23);
+  const reopened = new BrowserStudioAdapter(sample);
+  expect((await reopened.loadShortcuts()).shortcuts[0].hits).toBe(1);
+  await reopened.updateShortcuts({ action: 'delete', id: saved.shortcuts[0].id });
+  expect((await new BrowserStudioAdapter(sample).loadShortcuts()).shortcuts).toEqual([]);
+});
+
+it('tracks accepted smart commands, cancels a repeated command on undo and promotes only by consent', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const adapter = new BrowserStudioAdapter(sample);
+  const before = await adapter.loadState();
+  const req = { locale: 'ko', prompt: '성수동 브런치 4종' } as const;
+  const first = await adapter.runCommand(req);
+  expect(first.engine).toBe('smart');
+  expect(first.state.variants.length).toBe(before.variants.length + 4);
+  expect(first.state.historyCount).toBe(before.historyCount + 1);
+  expect(promotionCandidates(first.dictionary)).toHaveLength(0);
+  const second = await adapter.runCommand(req);
+  expect(promotionCandidates(second.dictionary)).toHaveLength(1);
+  expect(second.dictionary.shortcuts).toHaveLength(0);
+  expect((await adapter.history('undo')).variants).toEqual(first.state.variants);
+  const fresh = new BrowserStudioAdapter(sample);
+  expect(promotionCandidates(await fresh.loadShortcuts())).toHaveLength(0);
+  const next = await fresh.runCommand(req);
+  const [{ normalized }] = promotionCandidates(next.dictionary);
+  await fresh.updateShortcuts({ action: 'accept', normalized });
+  const repeated = await fresh.runCommand(req);
+  expect(repeated.engine).toBe('local');
+  expect(repeated.state.variants.length).toBe(next.state.variants.length + 4);
+});
+
+it('sends only opted-in commands to BYOK, validates results and rejects stale completions', async () => {
+  vi.stubGlobal('indexedDB', undefined);
+  const adapter = new BrowserStudioAdapter(sample);
+  const preview = vi.spyOn(images, 'preview').mockResolvedValue('preview');
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const req = { prompt: 'amount 75%', locale: 'en', forceAi: true } as const;
+  const initial = await adapter.loadState();
+  await adapter.updateVariant(initial.activeVariantId!, { recipe: { name: 'private name' } });
+  await adapter.runCommand(req);
+  expect(preview).not.toHaveBeenCalled();
+  adapter.commandSettings = { model: 'gpt-4o-mini', key: 'private key' };
+  const answer = (command: unknown) =>
+    Response.json({ choices: [{ message: { content: JSON.stringify(command) } }] });
+  fetch.mockResolvedValueOnce(answer({ summary: 'Custom', recipePatch: { light: { contrast: 17 } } }));
+  const run = await adapter.runCommand(req);
+  expect(run.engine).toBe('byok');
+  expect(run.state.variants.find((v) => v.id === run.state.activeVariantId)?.recipe.light.contrast).toBe(17);
+  expect(preview).toHaveBeenCalledTimes(1);
+  const body = fetch.mock.calls[0][1].body;
+  expect(body).toContain('preview');
+  expect(body).not.toMatch(/private name|private key|cafe\.jpg/);
+  fetch.mockResolvedValueOnce(answer({ summary: 'Unsafe', recipePatch: { amount: 900 }, download: true }));
+  expect((await adapter.runCommand(req)).engine).toBe('smart-fallback');
+  fetch.mockResolvedValueOnce(answer({ summary: 'Missing', applyPreset: 'not-in-catalog' }));
+  expect((await adapter.runCommand(req)).engine).toBe('smart-fallback');
+  fetch.mockImplementationOnce(async () => {
+    await adapter.select({ activePhotoId: 'food' });
+    return answer({ summary: 'Stale', recipePatch: { amount: 0.4 } });
+  });
+  await expect(adapter.runCommand(req)).rejects.toThrow(/Stale/);
+  expect((await adapter.loadState()).activePhotoId).toBe('food');
+});
+
+it('undoes a compound BYOK preset, tone sync and comparison as a single edit', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  vi.spyOn(images, 'preview').mockResolvedValue('preview');
+  const result = {
+    summary: 'Warm film',
+    applyPreset: 'film-kodak-portra',
+    syncTone: false,
+    uiActions: [{ type: 'compareMode', value: 'grid' }, { type: 'openExport' }],
+    exportPrefill: { target: 'original', scope: 'all', thumbnail: '3:2', syncExposure: false },
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(Response.json({ content: [{ text: JSON.stringify(result) }] })),
+  );
+  const adapter = new BrowserStudioAdapter(sample);
+  const before = await adapter.loadState();
+  const save = vi.spyOn(adapter, 'exportPhotos');
+  adapter.commandSettings = { model: 'claude-haiku-4-5', key: 'test' };
+  const command = await adapter.runCommand({
+    locale: 'en',
+    prompt: 'Show a warm film on all photos and prepare export',
+  });
+  expect(command).toMatchObject({
+    engine: 'byok',
+    canUndo: true,
+    exportPrefill: result.exportPrefill,
+    state: { compareMode: 'grid', historyCount: 1 },
+  });
+  for (const p of command.state.photos)
+    expect(command.state.variants.find((v) => v.id === p.activeVariantId)?.recipe.id).toBe(
+      result.applyPreset,
+    );
+  expect(save).not.toHaveBeenCalled();
+  await expect(adapter.runCommand({ locale: 'en', prompt: 'redo' })).rejects.toThrow(/Nothing/);
+  const restored = await adapter.history('undo');
+  expect(restored.photos).toEqual(before.photos);
+  expect(restored.variants).toEqual(before.variants);
+  expect(restored.compareMode).toBe(before.compareMode);
+});

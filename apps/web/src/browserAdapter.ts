@@ -1,6 +1,7 @@
-import { withoutVariant } from '@lookroom/studio';
+import { commandResponse, planCommand, withoutVariant } from '@lookroom/studio';
 import type {
   StudioAdapter,
+  CommandResponse,
   StudioState,
   Variant,
   Photo,
@@ -13,6 +14,16 @@ import type {
 } from '@lookroom/studio';
 import {
   createDefaultRecipe,
+  commandRequestSchema,
+  localCommand,
+  smartCommand,
+  shortcutDictionarySchema,
+  shortcutUpdateSchema,
+  updateDictionary,
+  type AgentCommandResult,
+  type CommandRequest,
+  type ShortcutDictionary,
+  type ShortcutUpdate,
   mergeRecipe,
   validateRecipe,
   parseCubeLut,
@@ -24,7 +35,7 @@ import { recipeToCube, synced } from '@lookroom/engine/browser';
 import { catalog, luts } from '@lookroom/registry';
 import { BrowserStore } from './storage';
 import { prepare, renderPhoto, download, type Asset } from './images';
-import { localCopilot } from './copilot';
+import { generateCommand, localCopilot, type CommandSettings } from './copilot';
 
 const cubes = new Map([
   ['clean-cafe', () => import('@lookroom/registry/luts/clean-cafe.cube?raw')],
@@ -65,12 +76,16 @@ function bind(state: StudioState, selection: Partial<Selection>): StudioState {
   return next;
 }
 
+type Snapshot = { state: StudioState; usageId?: string };
+
 export class BrowserStudioAdapter implements StudioAdapter {
   readonly stripsMetadata = true;
   private state!: StudioState;
   private ready?: Promise<void>;
-  private past: StudioState[] = [];
-  private future: StudioState[] = [];
+  private past: Snapshot[] = [];
+  private future: Snapshot[] = [];
+  private dictionary: ShortcutDictionary = { shortcuts: [], usage: [] };
+  commandSettings: CommandSettings = { model: 'local', key: '' };
   private saved: Recipe[] = [];
   get myRecipes() {
     return this.saved as readonly Recipe[];
@@ -83,6 +98,8 @@ export class BrowserStudioAdapter implements StudioAdapter {
     private store = new BrowserStore(),
   ) {}
   private async initialize() {
+    const dictionary = shortcutDictionarySchema.safeParse(await this.store.read('shortcuts'));
+    if (dictionary.success) this.dictionary = dictionary.data;
     this.saved = (await this.store.read<Recipe[]>('myRecipes')) ?? [];
     const stored = await this.store.read<StudioState>('workspace');
     if (stored?.photos.length) {
@@ -121,21 +138,92 @@ export class BrowserStudioAdapter implements StudioAdapter {
     }));
     return this.state;
   }
-  private async commit(next: StudioState, record = true, assets: Record<string, Asset> = {}) {
+  private async commit(
+    next: StudioState,
+    record = true,
+    assets: Record<string, Asset> = {},
+    command?: Pick<CommandResponse, 'dictionary' | 'usageId'>,
+  ) {
     if (record) {
-      this.past = [...this.past.slice(-49), this.state];
+      this.past = [...this.past.slice(-49), { state: this.state, usageId: command?.usageId }];
       this.future = [];
     }
     this.state = { ...next, revision: this.state.revision + 1, historyCount: this.past.length };
-    await this.store.write({ workspace: this.state, ...assets });
+    const changed = command && command.dictionary !== this.dictionary;
+    if (changed) this.dictionary = command.dictionary;
+    await this.store.write({
+      workspace: this.state,
+      ...assets,
+      ...(changed && { shortcuts: this.dictionary }),
+    });
     return this.state;
   }
   async history(action: 'undo' | 'redo') {
     const [from, to] = action === 'undo' ? [this.past, this.future] : [this.future, this.past];
     const next = from.pop();
     if (!next) return this.state;
-    to.push(this.state);
-    return this.commit(next, false);
+    to.push({ state: this.state });
+    const undo =
+      action === 'undo' && next.usageId
+        ? { dictionary: updateDictionary(this.dictionary, { action: 'undo', usageId: next.usageId }, uid()) }
+        : undefined;
+    return this.commit(next.state, false, {}, undo);
+  }
+  async loadShortcuts() {
+    await this.loadState();
+    return this.dictionary;
+  }
+  async updateShortcuts(update: ShortcutUpdate) {
+    await this.loadState();
+    this.dictionary = updateDictionary(this.dictionary, shortcutUpdateSchema.parse(update), uid());
+    await this.store.write({ shortcuts: this.dictionary });
+    return this.dictionary;
+  }
+  async runCommand(input: CommandRequest): Promise<CommandResponse> {
+    const request = commandRequestSchema.parse(input);
+    const before = await this.loadState();
+    if (
+      (request.photoId !== undefined && request.photoId !== before.activePhotoId) ||
+      (request.activeVariantId !== undefined && request.activeVariantId !== before.activeVariantId)
+    )
+      throw Error('Stale command selection');
+    const catalog = await this.loadCatalog();
+    const photo = before.photos.find((p) => p.id === before.activePhotoId);
+    const recipe =
+      before.variants.find((v) => v.id === before.activeVariantId)?.recipe ?? createDefaultRecipe();
+    const planFor = (result: AgentCommandResult) =>
+      planCommand(before, result, catalog, uid, (r, ref, target) => synced(r, ref, target).recipe);
+    let plan: ReturnType<typeof planCommand> | undefined;
+    let result = localCommand(request, catalog, this.dictionary, recipe);
+    let engine = 'local';
+    if (!result) {
+      engine = 'smart';
+      const settings = this.commandSettings;
+      if (photo && request.provider !== 'smart' && settings.model !== 'local' && settings.key.trim()) {
+        try {
+          result = await generateCommand(request, photo.analysis, recipe, settings, () =>
+            this.loadProxy(photo.id),
+          );
+          plan = planFor(result);
+          engine = 'byok';
+        } catch {
+          result = undefined;
+          engine = 'smart-fallback';
+        }
+      }
+      result ??= smartCommand(request, catalog, photo?.analysis, recipe);
+    }
+    if (this.state.revision !== before.revision) throw Error('Stale command revision');
+    plan ??= planFor(result);
+    const state = plan.history ? await this.history(plan.history) : plan.state;
+    if (plan.history && state === before) throw Error('Nothing to ' + plan.history);
+    const response = commandResponse(state, result, request, engine, plan.changed, this.dictionary, uid());
+    if (plan.changed) response.state = await this.commit(state, true, {}, response);
+    else if (response.dictionary !== this.dictionary) {
+      this.dictionary = response.dictionary;
+      await this.store.write({ shortcuts: this.dictionary });
+    }
+    return response;
   }
   async loadCatalog() {
     return catalog.map((item) => {

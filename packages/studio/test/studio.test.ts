@@ -29,6 +29,18 @@ it('keeps both dictionaries complete and preserves custom names', () => {
   expect(Object.keys(i18n.ko).sort()).toEqual(Object.keys(i18n.en).sort());
   for (const labels of Object.values(i18n)) expect(Object.values(labels).every(Boolean)).toBe(true);
   expect(i18n.ko).toMatchObject({ variant: '추가', delete: '삭제', deleted: '보정안을 삭제했어요' });
+  expect(i18n.ko).toMatchObject({
+    command: '명령',
+    instant: '즉시 실행',
+    retryAi: 'AI 재분석',
+    revert: '되돌리기',
+  });
+  expect(i18n.en).toMatchObject({
+    command: 'Command',
+    instant: 'Instant',
+    retryAi: 'Re-run with AI',
+    revert: 'Undo',
+  });
   expect(i18n.en).toMatchObject({ variant: 'Add', delete: 'Delete', deleted: 'Look deleted' });
   expect(Object.values(i18n.ko).join('')).not.toContain('변주');
   expect(variantName(variant, 'en')).toBe('Cafe');
@@ -82,6 +94,11 @@ it('ignores editing fields and distinguishes history and hold shortcuts', () => 
   for (const tag of ['input', 'TEXTAREA', 'SELECT']) expect(shortcut(keys, tag)).toBeUndefined();
   expect(shortcut({ ...keys, key: ' ', metaKey: false }, 'DIV')).toBe('hold');
   expect(shortcut({ ...keys, key: 'e' }, 'DIV')).toBe('export');
+  for (const ctrlKey of [true, false]) {
+    const command = { ...keys, key: 'k', shiftKey: false, metaKey: !ctrlKey, ctrlKey };
+    expect(shortcut(command, 'DIV')).toBe('command');
+    for (const tag of ['input', 'TEXTAREA', 'SELECT']) expect(shortcut(command, tag)).toBeUndefined();
+  }
 });
 it('renders a labelled master slider with a percentage readout', () => {
   const html = renderToStaticMarkup(

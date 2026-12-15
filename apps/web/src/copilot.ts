@@ -1,79 +1,21 @@
-import { clamp, mergeRecipe, recipeSchema, type Analysis, type Recipe } from '@lookroom/core';
-import { presets } from '@lookroom/registry';
+import {
+  agentCommandResultSchema,
+  agentInstructions,
+  createDefaultRecipe,
+  mergeRecipe,
+  recipeSchema,
+  smartLooks,
+  type Analysis,
+  type CommandRequest,
+  type Recipe,
+} from '@lookroom/core';
+import { luts, presets } from '@lookroom/registry';
 import type { Locale } from '@lookroom/studio';
 import { labels } from './i18n';
 import { preview } from './images';
 
 export function localCopilot(prompt: string, a: Analysis, locale: Locale) {
-  const words =
-    prompt
-      .normalize()
-      .toLowerCase()
-      .match(/[\p{L}\d]+/gu) ?? [];
-  function score(p: (typeof presets)[number]) {
-    const tags = [
-      ...p.tags,
-      ...p.tagsEn,
-      p.category,
-      ...p.id.split('-'),
-      ...p.nameEn.toLowerCase().split(' '),
-      ...p.name.split(' '),
-    ];
-    return words.reduce(
-      (sum, w) =>
-        sum +
-        (tags.includes(w) ? 4 : tags.some((t) => t.length >= 2 && (w.includes(t) || t.includes(w))) ? 2 : 0),
-      0,
-    );
-  }
-  const [best] = [...presets].sort((a, b) => score(b) - score(a));
-  const r = best.recipe,
-    c = a.colorCast,
-    backlit = a.sceneHint === 'backlit',
-    night = a.sceneHint === 'night';
-  const exposure = clamp((0.48 - a.meanLuminance) * 2.1, -0.7, night ? 0.2 : 0.85);
-  const shadows =
-    (backlit ? 34 : night ? 0 : Math.max(0, exposure * 32)) + Math.min(18, a.clipping.shadows * 2);
-  const highlights = (backlit ? 24 : 0) + Math.min(35, a.clipping.highlights * 3);
-  const temperature =
-    c.yellow > 10 ? -Math.min(14, c.yellow * 0.6) : c.blue > 10 ? Math.min(8, c.blue * 0.35) : 0;
-  const styles = [
-    {
-      ko: best.id === 'cafe-clean-white' ? '화이트 카페' : best.name,
-      en: best.id === 'cafe-clean-white' ? 'White Cafe' : best.nameEn,
-      ev: 0,
-      temp: 0,
-      contrast: 0,
-      vibrance: 0,
-    },
-    { ko: '맑고 부드럽게', en: 'Airy Clean', ev: 0.16, temp: -4, contrast: -9, vibrance: -4 },
-    { ko: '따뜻한 필름', en: 'Warm Film', ev: -0.06, temp: 9, contrast: -5, vibrance: 4 },
-    { ko: '선명한 무드', en: 'Crisp Mood', ev: 0.02, temp: -1, contrast: 13, vibrance: 14 },
-  ];
-  const recipes = styles.map((s, i) =>
-    mergeRecipe(r, {
-      id: best.id + '-' + i,
-      name: s.ko,
-      nameEn: s.en,
-      light: {
-        exposure: +clamp(r.light.exposure + exposure + s.ev, -1, 1.2).toFixed(2),
-        shadows: Math.round(clamp(r.light.shadows + shadows, -30, 72)),
-        highlights: Math.round(clamp(r.light.highlights - highlights, -85, 0)),
-        contrast: r.light.contrast + s.contrast,
-      },
-      color: {
-        temperature: Math.round(r.color.temperature + temperature + s.temp),
-        tint: r.color.tint + Math.round(clamp((c.green - c.magenta) * 0.35, -7, 7)),
-        vibrance: r.color.vibrance + s.vibrance,
-      },
-      hsl: { yellow: { s: clamp(r.hsl.yellow.s - (c.yellow > 10 ? 15 : 0), -60, 30) } },
-      ...(i === 2
-        ? { effects: { grain: { amount: 18 } }, colorGrading: { midtones: { hue: 42, sat: 10 } } }
-        : {}),
-      ...(i === 3 ? { detail: { clarity: r.detail.clarity + 12 } } : {}),
-    }),
-  );
-  return { recipes, diagnosis: a.diagnosis.map((d) => d[locale]).join(' ') };
+  return smartLooks(prompt, a, locale, presets);
 }
 export const models = [
   'local',
@@ -125,7 +67,7 @@ async function remote(model: Model, key: string, text: string, data: string) {
       },
       {
         model,
-        max_tokens: 1600,
+        max_tokens: 8192,
         messages: [
           {
             role: 'user',
@@ -194,4 +136,55 @@ export async function generate(
   } catch {
     return { ...local, diagnosis: labels[locale].fallback + ' ' + local.diagnosis };
   }
+}
+
+export type CommandSettings = { model: Model; key: string };
+
+// Keep BYOK opt-in per session. Send neither EXIF nor names, paths or custom LUTs.
+export async function generateCommand(
+  { prompt, locale }: CommandRequest,
+  analysis: Analysis | undefined,
+  { amount, geometry, light, color, hsl, curves, colorGrading, detail, effects }: Recipe,
+  { model, key }: CommandSettings,
+  proxy: () => Promise<Blob>,
+) {
+  if (model === 'local' || !key.trim()) throw Error('Provider not configured');
+  const context = {
+    prompt,
+    locale,
+    telemetry: analysis && {
+      sceneHint: analysis.sceneHint,
+      meanLuminance: analysis.meanLuminance,
+      tonalDistribution: analysis.tonalDistribution,
+      clipping: analysis.clipping,
+      colorCast: analysis.colorCast,
+    },
+    recipe: {
+      ...createDefaultRecipe(),
+      amount,
+      geometry,
+      light,
+      color,
+      hsl,
+      curves,
+      colorGrading,
+      detail,
+      effects,
+    },
+    presetIds: presets.map((p) => p.id),
+    lutPaths: luts.map((l) => l.src),
+  };
+  const raw = await remote(
+    model,
+    key.trim(),
+    agentInstructions + '\n' + JSON.stringify(context),
+    await preview(await proxy()),
+  );
+  const result = agentCommandResultSchema.parse(
+    JSON.parse(raw.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/g, '')),
+  );
+  const sources = [result.recipePatch?.lut?.src, ...(result.createVariants ?? []).map((r) => r.lut.src)];
+  if (sources.some((src) => src && !context.lutPaths.includes(src)) || result.shortcutId !== undefined)
+    throw Error('Invalid command target');
+  return result;
 }

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import type { ExportPrefill } from '@lookroom/core';
 import type { ExportRequest } from '@lookroom/cli/contract';
 import { Slider } from './Slider.js';
 import type { StudioAdapter } from './adapter.js';
@@ -11,6 +12,8 @@ export function ExportDialog({
   settled,
   photo,
   photoCount,
+  prefill,
+  children,
 }: {
   t: Labels;
   adapter: StudioAdapter;
@@ -18,16 +21,18 @@ export function ExportDialog({
   settled: () => Promise<void>;
   photo: string;
   photoCount: number;
+  prefill?: ExportPrefill;
+  children?: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [input, set] = useState<ExportRequest>({
-    target: 'naver-blog',
-    width: 1200,
+    target: prefill?.target ?? 'naver-blog',
+    width: prefill?.width ?? 1200,
     quality: 90,
-    thumbnail: 'none',
-    all: false,
+    thumbnail: prefill?.thumbnail ?? 'none',
+    all: prefill?.scope === 'all',
     keepGps: false,
-    syncExposure: false,
+    syncExposure: prefill?.syncExposure ?? false,
   });
   const [busy, wait] = useState(false),
     [files, result] = useState<string[]>(),
@@ -77,6 +82,7 @@ export function ExportDialog({
           <X />
         </button>
       </div>
+      {!busy && !files && children}
       <fieldset disabled={busy}>
         <label>
           {t.target}

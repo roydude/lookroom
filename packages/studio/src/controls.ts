@@ -45,6 +45,7 @@ export function shortcut(
 ) {
   if (/^(INPUT|TEXTAREA|SELECT)$/i.test(tag) || e.altKey) return;
   const key = e.key.toLowerCase();
+  if ((e.metaKey || e.ctrlKey) && key === 'k' && !e.shiftKey) return 'command';
   if (e.metaKey || e.ctrlKey)
     return key === 'z' ? (e.shiftKey ? 'redo' : 'undo') : key === 'e' ? 'export' : undefined;
   if (key === ' ' || key === '\\') return 'hold';

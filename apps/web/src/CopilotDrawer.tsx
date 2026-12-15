@@ -1,31 +1,84 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bookmark, Link2, Sparkles, Trash2, X, ImagePlus } from 'lucide-react';
+import { Bookmark, Link2, Trash2, X, ImagePlus } from 'lucide-react';
 import { localizedName, type HeaderContext } from '@lookroom/studio';
-import { generate, models, type Model } from './copilot';
+import { models, type Model } from './copilot';
 import { labels } from './i18n';
 import { decodeRecipe, encodeRecipe, portable } from './share';
 import type { BrowserStudioAdapter } from './browserAdapter';
 
 type Props = HeaderContext & { adapter: BrowserStudioAdapter };
 const keyName = (model: Model) => 'lookroom.key.' + (model.startsWith('gpt') ? 'openai' : model);
+export function CommandSettings({ adapter, locale, notify }: Props) {
+  const t = labels[locale];
+  const [{ model, key }, setSettings] = useState(adapter.commandSettings);
+  function configure(next: Model, value: string) {
+    adapter.commandSettings = { model: next, key: value };
+    setSettings(adapter.commandSettings);
+  }
+  function choose(next: Model) {
+    try {
+      configure(next, next === 'local' ? '' : (localStorage.getItem(keyName(next)) ?? ''));
+    } catch {
+      configure(next, '');
+    }
+  }
+  function changeKey(value: string) {
+    configure(model, value);
+    try {
+      if (value) localStorage.setItem(keyName(model), value);
+      else localStorage.removeItem(keyName(model));
+    } catch {
+      notify(t.storage);
+    }
+  }
+  return (
+    <details className="web-settings">
+      <summary>
+        {t.settings}
+        <span className="web-status">{model === 'local' || !key.trim() ? t.local : model}</span>
+      </summary>
+      <select aria-label={t.settings} value={model} onChange={(e) => choose(e.target.value as Model)}>
+        {models.map((m) => (
+          <option key={m} value={m}>
+            {m === 'local'
+              ? t.local
+              : m.startsWith('gpt')
+                ? 'OpenAI / ' + m
+                : m.startsWith('claude')
+                  ? 'Anthropic / ' + m
+                  : 'Gemini / ' + m}
+          </option>
+        ))}
+      </select>
+      {model !== 'local' && (
+        <>
+          <p>{t.privacy}</p>
+          <input
+            type="password"
+            autoComplete="off"
+            aria-label={t.key}
+            placeholder={t.key}
+            value={key}
+            onChange={(e) => changeKey(e.target.value)}
+          />
+          {!key.trim() && <p>{t.noKey}</p>}
+        </>
+      )}
+    </details>
+  );
+}
+
 export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
   const t = labels[locale],
-    active = state?.variants.find((v) => v.id === state.activeVariantId),
-    photo = state?.photos.find((p) => p.id === state.activePhotoId);
-  const [panel, open] = useState<'ai' | 'mine' | 'copy'>();
+    active = state?.variants.find((v) => v.id === state.activeVariantId);
+  const [panel, open] = useState<'mine' | 'copy'>();
   const [drag, setDrag] = useState(false),
-    [link, setLink] = useState('');
-  const [prompt, setPrompt] = useState(''),
-    [name, setName] = useState(''),
-    [message, setMessage] = useState(''),
-    [busy, wait] = useState(false);
-  const [model, setModel] = useState<Model>('local'),
-    [key, setKey] = useState('');
+    [link, setLink] = useState(''),
+    [name, setName] = useState('');
   const drawer = useRef<HTMLDivElement>(null);
   useEffect(() => {
     document.documentElement.lang = locale;
-    setMessage('');
-  }, [locale, photo?.id]);
+  }, [locale]);
   useEffect(() => {
     if (!state) return;
     function applyHash() {
@@ -95,48 +148,6 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
       window.removeEventListener('keydown', escape);
     };
   }, [locale]);
-  function choose(next: Model) {
-    setModel(next);
-    try {
-      setKey(localStorage.getItem(keyName(next)) ?? '');
-    } catch {
-      setKey('');
-    }
-  }
-  function changeKey(value: string) {
-    setKey(value);
-    try {
-      if (value) localStorage.setItem(keyName(model), value);
-      else localStorage.removeItem(keyName(model));
-    } catch {
-      notify(t.storage);
-    }
-  }
-  async function create(mood: string) {
-    if (!photo?.analysis || busy || !mood.trim()) return;
-    if (model !== 'local' && !key.trim()) {
-      setMessage(t.noKey);
-      return;
-    }
-    setPrompt(mood);
-    wait(true);
-    setMessage('');
-    try {
-      const result = await generate(mood, photo.analysis, locale, model, key, () =>
-        adapter.loadProxy(photo.id),
-      );
-      run(async () => {
-        const current = await adapter.loadState();
-        if (current.activePhotoId !== photo.id) return current;
-        setMessage(result.diagnosis);
-        return adapter.addRecipes(result.recipes, photo.id);
-      });
-    } catch {
-      setMessage(t.failed);
-    } finally {
-      wait(false);
-    }
-  }
   async function share() {
     if (!active) return;
     if (!portable(active.recipe)) {
@@ -156,16 +167,6 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
   return (
     <>
       <div className="web-tools" ref={drawer}>
-        <button
-          title={t.ai}
-          aria-label={t.ai}
-          disabled={!photo}
-          aria-pressed={panel === 'ai'}
-          onClick={() => open(panel === 'ai' ? undefined : 'ai')}
-        >
-          <Sparkles />
-          <span>{t.ai}</span>
-        </button>
         <button
           title={t.mine}
           aria-label={t.mine}
@@ -201,77 +202,6 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
               <>
                 <p>{t.copyFailed}</p>
                 <input readOnly value={link} onFocus={(e) => e.target.select()} />
-              </>
-            ) : panel === 'ai' ? (
-              <>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void create(prompt);
-                  }}
-                >
-                  <input
-                    autoFocus
-                    placeholder={t.prompt}
-                    aria-label={t.prompt}
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                    maxLength={500}
-                  />
-                  <div className="web-chips">
-                    {t.examples.map((x) => (
-                      <button disabled={busy} type="button" key={x} onClick={() => create(x)}>
-                        {x}
-                      </button>
-                    ))}
-                  </div>
-                  <details>
-                    <summary className="web-summary">
-                      <span>{t.settings}</span>
-                      <span className="web-status">{model === 'local' ? t.local : model}</span>
-                    </summary>
-                    <select
-                      aria-label={t.settings}
-                      value={model}
-                      onChange={(e) => choose(e.target.value as Model)}
-                    >
-                      {models.map((m) => (
-                        <option key={m} value={m}>
-                          {m === 'local'
-                            ? t.local
-                            : m.startsWith('gpt')
-                              ? 'OpenAI / ' + m
-                              : m.startsWith('claude')
-                                ? 'Anthropic / ' + m
-                                : 'Gemini / ' + m}
-                        </option>
-                      ))}
-                    </select>
-                    {model !== 'local' && (
-                      <>
-                        <p>{t.privacy}</p>
-                        <input
-                          type="password"
-                          autoComplete="off"
-                          aria-label={t.key}
-                          placeholder={t.key}
-                          value={key}
-                          onChange={(e) => changeKey(e.target.value)}
-                        />
-                      </>
-                    )}
-                  </details>
-                  <button className="lr-primary" disabled={busy || !prompt.trim()}>
-                    <Sparkles />
-                    {busy ? t.busy : t.generate}
-                  </button>
-                </form>
-                {message && (
-                  <>
-                    <p role="status">{message}</p>
-                    <button onClick={() => open(undefined)}>{t.view}</button>
-                  </>
-                )}
               </>
             ) : (
               <>

@@ -1,0 +1,258 @@
+import { describe, it, expect } from 'vitest';
+import {
+  agentCommandResultSchema,
+  commandShortcutSchema,
+  createDefaultRecipe,
+  localCommand,
+  normalizeCommand,
+  parseLocalCommand,
+  promotionCandidates,
+  recordCommandUsage,
+  shortcutDictionarySchema,
+  smartCommand,
+  updateDictionary,
+  type ShortcutDictionary,
+} from '@lookroom/core';
+import { catalog, presets } from '../../registry/src/index.js';
+
+const empty: ShortcutDictionary = { shortcuts: [], usage: [] };
+const parse = (prompt: string, locale: 'ko' | 'en' = 'ko') => parseLocalCommand(prompt, { locale, catalog });
+describe('instant single-intent commands', () => {
+  it('maps explicit UI phrases in both languages regardless of display locale', () => {
+    const groups = [
+      [['그리드', 'grid', '그리드 보기', 'grid view'], { type: 'compareMode', value: 'grid' }],
+      [['분할', 'split'], { type: 'compareMode', value: 'split' }],
+      [['가이드', 'safe guide', 'thumbnail guide'], { type: 'safeGuide', value: 'toggle' }],
+      [['1:1'], { type: 'safeGuide', value: '1:1' }],
+      [['다크', '어둡게', 'dark'], { type: 'theme', value: 'dark' }],
+      [['라이트', '밝게 테마', 'light'], { type: 'theme', value: 'light' }],
+      [['영문', '영어', 'english'], { type: 'locale', value: 'en' }],
+      [['한국어', '한글', 'korean'], { type: 'locale', value: 'ko' }],
+      [['실행 취소', '되돌리기', 'undo'], { type: 'undo' }],
+      [['다시 실행', 'redo'], { type: 'redo' }],
+      [['사진 목록', 'filmstrip'], { type: 'filmstrip', value: 'toggle' }],
+    ] as const;
+    for (const [phrases, action] of groups)
+      for (const phrase of phrases) {
+        expect(parse(phrase, 'en'), phrase).toMatchObject({ matched: true, kind: 'ui', uiActions: [action] });
+      }
+  });
+  it('produces a dialog prefill with no file operation', () => {
+    for (const [input, target, width] of [
+      ['네이버 블로그 내보내기', 'naver-blog', 1200],
+      ['네이버 블로그 966 내보내기', 'naver-blog', 966],
+      ['네이버 966', 'naver-blog', 966],
+      ['네이버 1200', 'naver-blog', 1200],
+      ['인스타 내보내기', 'instagram', 1200],
+      ['export naver', 'naver-blog', 1200],
+      ['export original', 'original', 1200],
+    ] as const)
+      expect(parse(input)).toEqual({
+        matched: true,
+        kind: 'export',
+        label: input,
+        uiActions: [{ type: 'openExport' }],
+        exportPrefill: { target, width, scope: 'current', syncExposure: false, thumbnail: '1:1' },
+      });
+  });
+  it('changes only the requested field and enforces hard recipe bounds', () => {
+    const pairs = [
+      ['노출 +0.3', { light: { exposure: 0.3 } }],
+      ['Exposure −0.2', { light: { exposure: -0.2 } }],
+      ['그림자 +20', { light: { shadows: 20 } }],
+      ['shadows +15', { light: { shadows: 15 } }],
+      ['하이라이트 -30', { light: { highlights: -30 } }],
+      ...['노란기 -20', '노란기 빼줘', '덜 노랗게', 'Less yellow'].map((text) => [
+        text,
+        { hsl: { yellow: { s: -20 } } },
+      ]),
+      ['보정 강도 70%', { amount: 0.7 }],
+      ['강도 80%', { amount: 0.8 }],
+      ['amount 75%', { amount: 0.75 }],
+      ['수평 +1', { geometry: { straighten: 1 } }],
+      ['수평 초기화', { geometry: { straighten: 0 } }],
+      ['대비 +10', { light: { contrast: 10 } }],
+      ['채도 -10', { color: { saturation: -10 } }],
+      ['생동감 +15', { color: { vibrance: 15 } }],
+      ['색온도 -8', { color: { temperature: -8 } }],
+      ['질감 +10', { detail: { texture: 10 } }],
+      ['입자 +15', { effects: { grain: { amount: 15 } } }],
+      ['필름 입자 추가', { effects: { grain: { amount: 15 } } }],
+      ['비네팅 -12', { effects: { vignette: { amount: -12 } } }],
+    ] as const;
+    for (const [prompt, recipePatch] of pairs)
+      expect(parse(String(prompt))).toEqual({ matched: true, kind: 'tweak', label: prompt, recipePatch });
+    for (const invalid of [
+      'exposure +6',
+      '노출 +0.3ev now',
+      '강도 151%',
+      '노란기 -120',
+      '입자 -1',
+      '수평 90',
+      'red +20',
+      'lift the plate',
+      '오늘 브런치',
+      '그리드로 바꾸고 채도 -10',
+    ])
+      expect(parse(invalid).matched, invalid).toBe(false);
+  });
+  it('accepts all 12 bilingual preset names, IDs and specific aliases only', () => {
+    expect(presets).toHaveLength(12);
+    for (const preset of presets)
+      for (const input of [preset.id, preset.name, preset.nameEn.toUpperCase()]) {
+        expect(parse(input, 'en'), input).toMatchObject({
+          matched: true,
+          kind: 'preset',
+          presetId: preset.id,
+          label: preset.nameEn,
+        });
+      }
+    for (const [input, id] of [
+      ['화이트 카페', 'cafe-clean-white'],
+      ['clean white cafe', 'cafe-clean-white'],
+      ['포트라 필름', 'film-kodak-portra'],
+      ['kodak portra', 'film-kodak-portra'],
+      ['제주 바다', 'travel-jeju-ocean'],
+    ])
+      expect(parse(input)).toMatchObject({ matched: true, presetId: id });
+    expect(parse('화이트 카페 느낌으로 부탁해').matched).toBe(false);
+  });
+  it('bails before matching an embedded word, preset, or registered phrase', () => {
+    for (const text of [
+      '노란기는 빼지 말고 접시만 밝게',
+      "don't cool it down, just lift shadows",
+      '그리드 말고 분할',
+      '대신',
+      '보정 없이',
+      '그림자는 안 올려',
+      '노란기 빼지 마',
+      '다크인데',
+      '좋지만',
+      '접시만 밝게',
+      '사람 제외',
+      'dont',
+      'not grid',
+      'without',
+      'instead',
+      'except',
+      'only',
+      'but split',
+      'if dark',
+    ]) {
+      expect(parse(text), text).toEqual({ matched: false, reason: 'bailout-negative' });
+    }
+    for (const text of [
+      'grid, split',
+      'grid and split',
+      'grid\nsplit',
+      '노출 +1 그림자 +10',
+      '화이트 카페 그리고 다크',
+      'add a subtle film vibe to these brunch photos',
+    ])
+      expect(parse(text), text).toEqual({ matched: false, reason: 'bailout-complex' });
+    const shortcuts = updateDictionary(
+      empty,
+      { action: 'save', phrase: 'Morning', recipePatch: { amount: 1 } },
+      's',
+    ).shortcuts;
+    expect(
+      parseLocalCommand('not grid', {
+        locale: 'en',
+        shortcuts: [{ ...shortcuts[0], normalized: 'not grid' }],
+      }).matched,
+    ).toBe(false);
+  });
+  it('rejects commands that expand the approved scope or mix undo with edits', () => {
+    for (const command of [
+      { download: true },
+      { recipePatch: { light: { unknown: true } } },
+      { recipePatch: { amount: 10 } },
+      { createVariants: [] },
+      { createVariants: Array(5).fill(createDefaultRecipe()) },
+      { uiActions: [{ type: 'delete' }] },
+      { uiActions: [{ type: 'undo' }], recipePatch: { amount: 0.5 } },
+      { exportPrefill: { path: 'some/path' } },
+      { exportPrefill: { width: 2048 } },
+    ])
+      expect(agentCommandResultSchema.safeParse({ summary: 'example', ...command }).success).toBe(false);
+  });
+});
+
+describe('shortcut opt-in', () => {
+  const phrase = 'A favorite look for a sunny day';
+  const command = { summary: 'A sunny day', recipePatch: { light: { exposure: 0.3 } } };
+  const first = recordCommandUsage(empty, phrase, command, 'a');
+  const second = recordCommandUsage(first, '  A FAVORITE  look for a sunny day ', command, 'b');
+  const normalized = normalizeCommand(phrase);
+  it('requires two distinct uses, suppresses on undo and remembers dismissal', () => {
+    expect(promotionCandidates(first)).toEqual([]);
+    expect(recordCommandUsage(first, phrase, command, 'a')).toEqual(first);
+    expect(promotionCandidates(second)).toMatchObject([{ normalized, acceptedCount: 2 }]);
+    expect(second.shortcuts).toEqual([]);
+    const rollback = updateDictionary(second, { action: 'undo', usageId: 'b' }, '');
+    expect(promotionCandidates(rollback)).toEqual([]);
+    expect(updateDictionary(rollback, { action: 'undo', usageId: 'b' }, '')).toEqual(rollback);
+    const dismissed = updateDictionary(second, { action: 'dismiss', normalized }, '');
+    expect(promotionCandidates(recordCommandUsage(dismissed, phrase, command, 'c'))).toEqual([]);
+    expect(() => updateDictionary(first, { action: 'accept', normalized }, 's')).toThrow();
+  });
+  it('matches only normalized approved phrases, even long ones, and allows explicit AI reruns', () => {
+    const saved = updateDictionary(second, { action: 'accept', normalized }, 's');
+    expect(commandShortcutSchema.parse(saved.shortcuts[0])).toMatchObject({ id: 's', normalized, hits: 0 });
+    expect(promotionCandidates(saved)).toEqual([]);
+    const request = { prompt: phrase, locale: 'en' } as const;
+    expect(localCommand(request, catalog, saved)).toEqual({
+      shortcutId: 's',
+      summary: second.usage[0].phrase,
+      recipePatch: command.recipePatch,
+    });
+    expect(localCommand({ ...request, forceAi: true }, catalog, saved)).toBeUndefined();
+    expect(localCommand({ ...request, prompt: phrase + ' later' }, catalog, saved)).toBeUndefined();
+    expect(
+      shortcutDictionarySchema.parse(updateDictionary(saved, { action: 'delete', id: 's' }, '')),
+    ).toEqual(empty);
+    const ko = updateDictionary(
+      empty,
+      { action: 'save', phrase: '나의 아침', recipePatch: { amount: 0.5 } },
+      'ko',
+    );
+    expect(localCommand({ ...request, prompt: ' 나의   아침 ' }, catalog, ko)).toMatchObject({
+      shortcutId: 'ko',
+      recipePatch: { amount: 0.5 },
+    });
+    expect(() =>
+      updateDictionary(empty, { action: 'save', phrase: 'not grid', recipePatch: { amount: 1 } }, 'bad'),
+    ).toThrow();
+  });
+});
+
+describe('offline interpretation', () => {
+  const interpret = (prompt: string) => smartCommand({ prompt, locale: 'en' }, catalog);
+  it('does not apply an unwanted color shift on negative or region-specific requests', () => {
+    const lifted = interpret("don't cool it down, just lift shadows");
+    expect(lifted.recipePatch).toEqual({ light: { shadows: 15 } });
+    expect(interpret('노란기는 빼지 말고 접시만 밝게')).toEqual({ summary: expect.any(String) });
+    expect(interpret('그리드 말고 분할').uiActions).toEqual([{ type: 'compareMode', value: 'split' }]);
+    expect(interpret('do not export')).toEqual({ summary: expect.any(String) });
+  });
+  it('prefills compound export options and distinguishes tone sync from exposure sync', () => {
+    expect(interpret('전체 사진 네이버 블로그 966 3:2 노출 동기화 내보내기').exportPrefill).toEqual({
+      target: 'naver-blog',
+      width: 966,
+      thumbnail: '3:2',
+      scope: 'all',
+      syncExposure: true,
+    });
+    expect(interpret('sync tone').syncTone).toBe(false);
+    expect(interpret('톤 동기화 노출 포함').syncTone).toBe(true);
+  });
+  it('moves directional controls relative to a non-neutral look', () => {
+    const recipe = createDefaultRecipe();
+    recipe.hsl.yellow.s = -55;
+    recipe.effects.grain.amount = 95;
+    const run = (prompt: string) => localCommand({ prompt, locale: 'ko' }, catalog, empty, recipe);
+    expect(run('덜 노랗게')?.recipePatch).toEqual({ hsl: { yellow: { s: -75 } } });
+    expect(run('노란기 -20')?.recipePatch).toEqual({ hsl: { yellow: { s: -20 } } });
+    expect(run('필름 입자 추가')?.recipePatch).toEqual({ effects: { grain: { amount: 100 } } });
+  });
+});

@@ -1,3 +1,16 @@
+import {
+  createDefaultRecipe,
+  diffRecipes,
+  mergeRecipe,
+  recordCommandUsage,
+  summarizeRecipeChips,
+  type AgentCommandResult,
+  type CommandRequest,
+  type ExportPrefill,
+  type ShortcutDictionary,
+  type ShortcutUpdate,
+  type UiAction,
+} from '@lookroom/core';
 import type { Analysis, Change, Recipe, RecipePatch } from '@lookroom/core';
 import type { CatalogItem } from '@lookroom/registry';
 export interface Photo {
@@ -55,6 +68,7 @@ export interface Edit {
   changes: Change[];
 }
 export interface RecordEntry {
+  usageId?: string;
   actor: string;
   timestamp: string;
   action: 'edit' | 'begin' | 'undo' | 'redo';
@@ -103,6 +117,11 @@ export type ClientMessage =
   | { type: 'selection'; selection: Partial<Selection> };
 type Endpoint<Body, Response = StudioState> = { body: Body; response: Response };
 export interface StudioApi {
+  'GET /api/agent/status': Endpoint<never, AgentStatus>;
+  'POST /api/agent/command': Endpoint<CommandRequest, CommandResponse>;
+  'GET /api/shortcuts': Endpoint<never, ShortcutDictionary>;
+  'POST /api/shortcuts': Endpoint<ShortcutUpdate, ShortcutDictionary>;
+  'DELETE /api/shortcuts': Endpoint<{ id: string }, ShortcutDictionary>;
   'GET /api/state': Endpoint<never>;
   'GET /api/photos/:id/original': Endpoint<never, Blob>;
   'GET /api/photos/:id/thumbnail': Endpoint<never, Blob>;
@@ -118,4 +137,118 @@ export interface StudioApi {
   'POST /api/convert/cube': Endpoint<ConvertRequest, { recipe: Recipe } | { content: string }>;
   'POST /api/history/undo': Endpoint<unknown>;
   'POST /api/history/redo': Endpoint<unknown>;
+}
+
+export interface AgentStatus {
+  available: boolean;
+  providers: ('codex' | 'claude')[];
+  active: 'codex' | 'claude' | 'smart';
+}
+export interface CommandResponse {
+  state: StudioState;
+  engine: string;
+  summary: string;
+  chips: string[];
+  canUndo: boolean;
+  uiActions: UiAction[];
+  exportPrefill?: ExportPrefill;
+  dictionary: ShortcutDictionary;
+  usageId?: string;
+}
+
+/** Build the entire command before either adapter commits a single history entry. */
+export function planCommand(
+  before: StudioState,
+  result: AgentCommandResult,
+  catalog: CatalogEntry[],
+  uid: () => string,
+  syncedRecipe: (recipe: Recipe, reference: Analysis, target: Analysis) => Recipe,
+) {
+  const edits: Edit[] = [];
+  const history = result.uiActions?.find((a) => a.type === 'undo' || a.type === 'redo')?.type;
+  if (history) return { state: before, edits, history, changed: false };
+  const state = { ...before, photos: before.photos.map((p) => ({ ...p })), variants: [...before.variants] };
+  const ref = state.photos.find((p) => p.id === state.activePhotoId);
+  const current = state.variants.find((v) => v.photoId === ref?.id && v.id === state.activeVariantId);
+  const original = createDefaultRecipe();
+  let recipe = current?.recipe ?? original;
+  function write(photo: Photo, r: Recipe, source?: Variant) {
+    const after: Variant = {
+      id: source?.id ?? uid(),
+      photoId: photo.id,
+      name: source?.name ?? r.name,
+      recipe: r,
+    };
+    edits.push({ before: source ?? null, after, changes: diffRecipes(source?.recipe ?? original, r) });
+    if (source) state.variants[state.variants.indexOf(source)] = after;
+    else state.variants.push(after);
+    return after.id;
+  }
+  if (result.recipePatch || result.applyPreset || result.createVariants || result.syncTone !== undefined) {
+    if (!ref) throw Error('No photo selected');
+    if (result.applyPreset) {
+      const preset = catalog.find((p) => p.kind === 'preset' && p.id === result.applyPreset);
+      if (preset?.kind !== 'preset') throw Error('Unknown preset');
+      recipe = preset.recipe;
+    }
+    if (result.recipePatch) recipe = mergeRecipe(recipe, result.recipePatch);
+    if (result.applyPreset || result.recipePatch) {
+      ref.activeVariantId = write(ref, recipe, result.applyPreset ? undefined : current);
+    }
+    if (result.createVariants) {
+      const ids = result.createVariants.map((r) => write(ref, r));
+      ref.activeVariantId = ids[0];
+      recipe = result.createVariants[0];
+      if (ids.length > 1) state.compareMode = 'grid';
+    }
+    state.activeVariantId = ref.activeVariantId;
+    if (state.activeVariantId !== before.activeVariantId) state.compareTarget = 'original';
+    if (result.syncTone !== undefined) {
+      for (const target of state.photos) {
+        if (target === ref) continue;
+        const copy =
+          result.syncTone && ref.analysis && target.analysis
+            ? syncedRecipe(recipe, ref.analysis, target.analysis)
+            : recipe;
+        target.activeVariantId = write(target, copy);
+      }
+    }
+  }
+  for (const action of result.uiActions ?? [])
+    if (action.type === 'compareMode') state.compareMode = action.value;
+  if (result.uiActions?.some((a) => a.type === 'safeGuide' && a.value !== 'off')) state.compareMode = 'split';
+  const changed = !!edits.length || state.compareMode !== before.compareMode;
+  return { state: changed ? state : before, edits, history, changed };
+}
+
+export function commandResponse(
+  state: StudioState,
+  result: AgentCommandResult,
+  request: CommandRequest,
+  engine: string,
+  canUndo: boolean,
+  dictionary: ShortcutDictionary,
+  id: string,
+): CommandResponse {
+  const next =
+    engine === 'local' && !result.shortcutId
+      ? dictionary
+      : recordCommandUsage(dictionary, request.prompt, result, id);
+  const active = state.variants.find((v) => v.id === state.activeVariantId);
+  const chips = result.recipePatch
+    ? summarizeRecipeChips(mergeRecipe(createDefaultRecipe(), result.recipePatch), request.locale)
+    : active && (result.createVariants || result.applyPreset || result.syncTone !== undefined)
+      ? summarizeRecipeChips(active.recipe, request.locale)
+      : [];
+  return {
+    state,
+    engine,
+    canUndo,
+    chips,
+    summary: request.locale === 'en' ? (result.summaryEn ?? result.summary) : result.summary,
+    uiActions: result.uiActions ?? [],
+    exportPrefill: result.exportPrefill,
+    dictionary: next,
+    usageId: engine !== 'local' && next !== dictionary ? id : undefined,
+  };
 }

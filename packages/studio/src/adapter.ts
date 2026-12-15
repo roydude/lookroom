@@ -1,5 +1,7 @@
 import type {
   AddVariant,
+  CommandResponse,
+  AgentStatus,
   CatalogEntry,
   ExportRequest,
   ManifestItem,
@@ -8,12 +10,16 @@ import type {
   StudioState,
   UpdateVariant,
 } from '@lookroom/cli/contract';
-import type { Recipe } from '@lookroom/core';
-export { withoutVariant } from '@lookroom/cli/contract';
+import type { Recipe, CommandRequest, ShortcutUpdate, ShortcutDictionary } from '@lookroom/core';
+export { withoutVariant, planCommand, commandResponse } from '@lookroom/cli/contract';
 export type Format = 'xmp' | 'cube';
 type StateResult = Promise<StudioState>;
 export interface StudioAdapter {
   readonly stripsMetadata?: boolean;
+  agentStatus?(): Promise<AgentStatus>;
+  runCommand?(input: CommandRequest): Promise<CommandResponse>;
+  loadShortcuts?(): Promise<ShortcutDictionary>;
+  updateShortcuts?(input: ShortcutUpdate): Promise<ShortcutDictionary>;
   loadState(): StateResult;
   loadCatalog(): Promise<CatalogEntry[]>;
   loadProxy(id: string): Promise<Blob | ImageData>;
@@ -55,6 +61,11 @@ export function createLocalStudioAdapter(base = ''): StudioAdapter {
   const loadState = (): StateResult => json('state');
   return {
     loadState,
+    agentStatus: () => json('agent/status'),
+    runCommand: (input) => json('agent/command', input),
+    loadShortcuts: () => json('shortcuts'),
+    updateShortcuts: (input) =>
+      input.action === 'delete' ? json('shortcuts', { id: input.id }, 'DELETE') : json('shortcuts', input),
     loadCatalog: async () => (await json('catalog')).items,
     loadProxy: async (id) => (await request('photos/' + encodeURIComponent(id) + '/original?proxy=1')).blob(),
     loadThumbnail: async (id) => (await request('photos/' + encodeURIComponent(id) + '/thumbnail')).blob(),

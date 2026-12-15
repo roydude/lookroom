@@ -278,3 +278,220 @@ it('rejects malformed edits and invalid variants without changing state', async 
     await server.close();
   }
 });
+
+async function commands(agentPath = '', agentTimeoutMs = 3000) {
+  await cli('init');
+  const server = await createStudioServer({ cwd: dir, port: 0, agentPath, agentTimeoutMs });
+  async function api(route: string, body?: unknown, method = body ? 'POST' : 'GET') {
+    const response = await fetch(server.url + '/api/' + route, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const json = await response.json();
+    expect(response.status, JSON.stringify(json).slice(0, 300)).toBe(200);
+    return json;
+  }
+  return {
+    ...server,
+    api,
+    run: (prompt: string, options = {}) => api('agent/command', { prompt, locale: 'ko', ...options }),
+  };
+}
+
+it('runs offline, pre-fills export without writing files and undoes a batch as one agent edit', async () => {
+  const { api, run, close } = await commands();
+  try {
+    expect(await api('agent/status')).toEqual({ available: false, providers: [], active: 'smart' });
+    const before = await api('state');
+    const preview = await run('네이버 블로그 966 내보내기');
+    expect(preview).toMatchObject({
+      engine: 'local',
+      exportPrefill: { target: 'naver-blog', width: 966 },
+      state: { historyCount: 0 },
+    });
+    expect(await readdir(dir)).not.toContain('export');
+
+    const batch = await run('성수동 브런치 4종', {
+      photoId: before.activePhotoId,
+      activeVariantId: null,
+    });
+    expect(batch).toMatchObject({ engine: 'smart-fallback', canUndo: true, state: { historyCount: 1 } });
+    expect(batch.state.variants).toHaveLength(4);
+    const entry = JSON.parse((await read('.lookroom/history.jsonl')).trim());
+    expect(entry.actor).toBe('agent');
+    expect(entry.edits).toHaveLength(4);
+    const restored = await api('history/undo', {});
+    expect(restored.variants).toEqual(before.variants);
+    expect(restored.photos).toEqual(before.photos);
+    expect(restored.compareMode).toEqual(before.compareMode);
+    expect((await api('history/redo', {})).variants).toEqual(batch.state.variants);
+  } finally {
+    await close();
+  }
+});
+
+it('saves, runs, counts and deletes portable shortcuts in the workspace', async () => {
+  const { api, run, close } = await commands();
+  try {
+    expect(await api('shortcuts')).toEqual({ shortcuts: [], usage: [] });
+    const saved = await api('shortcuts', {
+      action: 'save',
+      phrase: '브런치 톤',
+      recipePatch: { light: { shadows: 23 } },
+    });
+    const { id } = saved.shortcuts[0];
+    expect(JSON.parse(await read('.lookroom/shortcuts.json'))).toEqual(saved);
+    const command = await run('브런치   톤');
+    expect(command.engine).toBe('local');
+    expect(command.state.variants[0].recipe.light.shadows).toBe(23);
+    expect((await api('shortcuts')).shortcuts[0].hits).toBe(1);
+    expect((await api('shortcuts', { id }, 'DELETE')).shortcuts).toEqual([]);
+    expect(JSON.parse(await read('.lookroom/shortcuts.json')).shortcuts).toEqual([]);
+  } finally {
+    await close();
+  }
+});
+
+// Exercise real PATH lookup, child_process I/O and the two provider envelopes without credentials.
+async function mockAgent(provider: 'codex' | 'claude', script: string) {
+  await writeFile(file(provider), '#!' + process.execPath + '\n' + script, { mode: 0o700 });
+}
+it.skipIf(process.platform === 'win32')(
+  'validates provider output, counts accepted runs and removes undone usage',
+  async () => {
+    await mockAgent(
+      'codex',
+      `
+    const text = require('node:fs').readFileSync(0, 'utf8');
+    const context = JSON.parse(text.trim().split('\\n').at(-1));
+    if (!process.argv.includes('--json') || process.argv.includes(context.prompt) ||
+        !context.selection.activePhotoId || !context.recipe.light || !context.catalog.length ||
+        !context.analysis.colorCast || context.analysis.exif || context.analysis.histograms) process.exit(1);
+    const result = {summary: '그림자를 올렸어요', recipePatch: {light: {shadows: context.recipe.light.shadows + 10}}};
+    console.log(JSON.stringify({type:'thread.started'}));
+    console.log(JSON.stringify({type: 'item.completed', item: {type:'agent_message', text: JSON.stringify(result)}}));
+    console.log(JSON.stringify({type:'turn.completed'}));
+  `,
+    );
+    await mockAgent(
+      'claude',
+      `
+    require('node:fs').readFileSync(0);
+    if (!process.argv.includes('-p') || !process.argv.includes('--output-format')) process.exit(1);
+    console.log(JSON.stringify({result: JSON.stringify({summary: '조금 밝게 보정했어요',recipePatch:{light:{exposure:0.35}}})}));
+  `,
+    );
+    const { api, run, close } = await commands(dir);
+    try {
+      expect(await api('agent/status')).toEqual({
+        available: true,
+        providers: ['codex', 'claude'],
+        active: 'codex',
+      });
+      expect((await run('노란기 -20')).engine).toBe('local');
+      const rerun = await run('노란기 -20', { forceAi: true, provider: 'claude' });
+      expect(rerun.engine).toBe('claude');
+      expect(rerun.state.variants[0].recipe.light.exposure).toBe(0.35);
+      const phrase = '브런치 접시 밝히기';
+      const first = await run(phrase);
+      expect(first.engine).toBe('codex');
+      expect(first.state.variants[0].recipe.light.shadows).toBe(10);
+      const second = await run(phrase);
+      const usage = (await api('shortcuts')).usage.find((u: { phrase: string }) => u.phrase === phrase);
+      expect(usage.acceptedCount).toBe(2);
+      expect(second.state.variants[0].recipe.light.shadows).toBe(20);
+      await api('history/undo', {});
+      const accepted = (await api('shortcuts')).usage.find((u: { phrase: string }) => u.phrase === phrase);
+      expect(accepted.acceptedCount).toBe(1);
+      await run(phrase);
+      const promoted = await api('shortcuts', { action: 'accept', normalized: usage.normalized });
+      expect(promoted.shortcuts[0].phrase).toBe(phrase);
+      expect((await run(phrase)).engine).toBe('local');
+    } finally {
+      await close();
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32')('falls back for invalid, failed and stalled agents', async () => {
+  await mockAgent(
+    'codex',
+    `
+    const input = require('node:fs').readFileSync(0, 'utf8');
+    if (input.includes('blocked-demo')) setTimeout(() => {}, 15000);
+    else if (input.includes('broken-demo')) process.exit(1);
+    else console.log(JSON.stringify({summary:'invalid',recipePatch:{light:{exposure:15}},download:true}));
+  `,
+  );
+  const { run, close } = await commands(dir, 500);
+  try {
+    for (const reason of ['invalid-demo', 'broken-demo', 'blocked-demo']) {
+      const response = await run(reason + ' 성수동 브런치 4종');
+      expect(response.engine).toBe('smart-fallback');
+      expect(response.summary).not.toBe('invalid');
+    }
+    expect(await readdir(dir)).not.toContain('export');
+  } finally {
+    await close();
+  }
+});
+
+it.skipIf(process.platform === 'win32')(
+  'rejects stale agent replies without overwriting a newer edit',
+  async () => {
+    await mockAgent(
+      'codex',
+      `
+    const fs = require('node:fs');
+    fs.readFileSync(0);
+    fs.writeFileSync(${JSON.stringify(file('started'))}, '');
+    const timer = setInterval(() => {
+      if (fs.existsSync(${JSON.stringify(file('release'))})) {
+        clearInterval(timer);
+        console.log(JSON.stringify({summary: '늦은 응답', recipePatch: {amount: 0.3}}));
+      }
+    }, 10);
+  `,
+    );
+    const { api, url, close } = await commands(dir);
+    try {
+      const pending = fetch(url + '/api/agent/command', {
+        method: 'POST',
+        body: JSON.stringify({ prompt: '브런치 사진처럼' }),
+      });
+      await expect.poll(() => readdir(dir)).toContain('started');
+      const edit = await api('variants', { recipe: { amount: 0.8 } });
+      await writeFile(file('release'), '');
+      const reply = await pending;
+      expect(reply.status).toBe(400);
+      expect(await reply.json()).toEqual({ error: 'Workspace changed' });
+      expect(await api('state')).toEqual(edit);
+      expect((await api('shortcuts')).usage).toEqual([]);
+    } finally {
+      await close();
+    }
+  },
+);
+
+it('applies a preset, compound edits and tone sync as separate reversible commands', async () => {
+  const { api, run, close } = await commands();
+  try {
+    const preset = await run('제주 바다');
+    expect(preset.engine).toBe('local');
+    expect(preset.state.variants[0].recipe.id).toBe('travel-jeju-ocean');
+    const edited = await run('노출 +0.3, 그림자 +20, 그리드');
+    expect(edited.engine).toBe('smart-fallback');
+    expect(edited.state.variants[0].recipe.light).toMatchObject({ exposure: 0.3, shadows: 20 });
+    expect(edited.state.compareMode).toBe('grid');
+    expect(edited.state.historyCount).toBe(2);
+    const synced = await run('톤 동기화');
+    expect(synced.state.variants[1].recipe).toEqual(edited.state.variants[0].recipe);
+    expect((await api('history/undo', {})).photos).toEqual(edited.state.photos);
+    const original = await api('history/undo', {});
+    expect(original.variants).toEqual(preset.state.variants);
+    expect(original.compareMode).toBe('split');
+  } finally {
+    await close();
+  }
+});

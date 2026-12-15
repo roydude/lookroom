@@ -4,7 +4,14 @@ import { join, resolve, basename, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import lockfile from 'proper-lockfile';
 import { withoutVariant } from './contract.js';
-import { createDefaultRecipe, diffRecipes, type Recipe } from '@lookroom/core';
+import {
+  createDefaultRecipe,
+  diffRecipes,
+  shortcutDictionarySchema,
+  updateDictionary,
+  type ShortcutDictionary,
+  type Recipe,
+} from '@lookroom/core';
 import type { Photo, Variant, StudioState, Selection, RecordEntry, Edit } from './contract.js';
 export const folder = (root: string) => join(root, '.lookroom');
 export const statePath = (root: string) => join(folder(root), 'state.json');
@@ -103,7 +110,36 @@ export function register(s: StudioState, variants: Variant[]) {
   select(s, { activePhotoId: v.photoId, activeVariantId: v.id });
   return edits;
 }
-type Mutation = (s: StudioState) => void | Edit[] | Promise<void | Edit[]>;
+const shortcutPath = (root: string) => join(folder(root), 'shortcuts.json');
+export async function readShortcuts(root: string): Promise<ShortcutDictionary> {
+  const file = shortcutPath(root);
+  if (!existsSync(file)) return { shortcuts: [], usage: [] };
+  return shortcutDictionarySchema.parse(JSON.parse(await readFile(file, 'utf8')));
+}
+async function writeShortcuts(root: string, data: ShortcutDictionary) {
+  await atomic(shortcutPath(root), JSON.stringify(shortcutDictionarySchema.parse(data), null, 2) + '\n');
+}
+async function locked<T>(root: string, work: () => Promise<T>) {
+  const release = await lockfile.lock(folder(root), {
+    retries: { retries: 50, minTimeout: 20, maxTimeout: 200 },
+  });
+  try {
+    return await work();
+  } finally {
+    await release();
+  }
+}
+type DictionaryChange = (dictionary: ShortcutDictionary) => ShortcutDictionary;
+export function changeShortcuts(root: string, change: DictionaryChange) {
+  return locked(root, async () => {
+    const before = await readShortcuts(root);
+    const after = change(before);
+    if (after !== before) await writeShortcuts(root, after);
+    return after;
+  });
+}
+type MutationResult = void | Edit[] | { edits: Edit[]; usageId?: string; shortcuts: DictionaryChange };
+type Mutation = (s: StudioState) => MutationResult | Promise<MutationResult>;
 export async function mutate(
   root: string,
   fn: Mutation,
@@ -112,10 +148,7 @@ export async function mutate(
   init = false,
 ) {
   if (!init && !existsSync(statePath(root))) throw Error('Workspace missing. Run lookroom init');
-  const release = await lockfile.lock(folder(root), {
-    retries: { retries: 50, minTimeout: 20, maxTimeout: 200 },
-  });
-  try {
+  return locked(root, async () => {
     const s: StudioState =
       init && !existsSync(statePath(root))
         ? {
@@ -134,12 +167,17 @@ export async function mutate(
     const bindings = () => Object.fromEntries(s.photos.map((p) => [p.id, p.activeVariantId]));
     const beforeSelection = selection(s),
       beforeBindings = bindings();
-    const edits = await fn(s);
+    const result = await fn(s);
+    const command = result && !Array.isArray(result) ? result : undefined;
+    const edits = Array.isArray(result) ? result : command?.edits;
+    const previous = command && (await readShortcuts(root));
+    const dictionary = previous && command?.shortcuts(previous);
     s.revision++;
     const offset = (await stat(log(root))).size;
     if (edits) {
       const entry: RecordEntry = {
         actor,
+        usageId: command?.usageId,
         action,
         timestamp: new Date().toISOString(),
         beforeSelection,
@@ -152,15 +190,15 @@ export async function mutate(
       s.historyCount++;
     }
     try {
+      if (dictionary && previous !== dictionary) await writeShortcuts(root, dictionary);
       await atomic(statePath(root), JSON.stringify(s));
     } catch (e) {
       if (edits) await truncate(log(root), offset);
+      if (previous && previous !== dictionary) await writeShortcuts(root, previous);
       throw e;
     }
     return s;
-  } finally {
-    await release();
-  }
+  });
 }
 export async function initialize(root: string) {
   for (const dir of ['cache', 'presets', 'variants'])
@@ -188,10 +226,11 @@ export async function initialize(root: string) {
     true,
   );
 }
-export function rewind(root: string, action: 'undo' | 'redo', actor: string) {
+export function rewind(root: string, action: 'undo' | 'redo', actor: string, expectedRevision?: number) {
   return mutate(
     root,
     async (s) => {
+      if (expectedRevision !== undefined && s.revision !== expectedRevision) throw Error('Workspace changed');
       const undo: RecordEntry[] = [],
         redo: RecordEntry[] = [];
       for (const e of await history(root)) {
@@ -221,6 +260,12 @@ export function rewind(root: string, action: 'undo' | 'redo', actor: string) {
       const target = reverse ? e.beforeSelection : e.afterSelection;
       if (target.activePhotoId) select(s, target);
       else Object.assign(s, target);
+      const usageId = e.usageId;
+      if (reverse && usageId)
+        return {
+          edits,
+          shortcuts: (dictionary) => updateDictionary(dictionary, { action: 'undo', usageId }, randomUUID()),
+        };
       return edits;
     },
     actor,

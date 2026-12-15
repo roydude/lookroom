@@ -249,12 +249,19 @@ export function Grid({
     const limit = (z - 1) * 50;
     set({ z, x: clamp(x, -limit, limit), y: clamp(y, -limit, limit) });
   }
-  const [page, setPage] = useState(0);
-  const pages = Math.max(1, Math.ceil(variants.length / 5)),
-    index = Math.min(page, pages - 1);
-  const visible = variants.slice(index * 5, index * 5 + 5);
-  const columns = visible.length > 3 ? 3 : 2;
-  const rows = Math.ceil((visible.length + 1) / columns);
+  // Pack from the end so a newly added batch of four always shares a page.
+  const pages = Math.max(1, Math.ceil(variants.length / 4));
+  const offset = pages * 4 - variants.length;
+  const activeIndex = variants.findIndex((v) => v.id === activeId);
+  const activePage = activeIndex < 0 ? 0 : Math.floor((activeIndex + offset) / 4);
+  const [page, setPage] = useState(activePage);
+  useLayoutEffect(() => setPage(activePage), [activeId, activePage]);
+  const index = Math.min(page, pages - 1);
+  const first = index * 4 - offset;
+  const visible: (Variant | undefined)[] = variants.slice(Math.max(0, first), first + 4);
+  if (visible.length < 4) visible.unshift(undefined);
+  const columns = 2;
+  const rows = Math.ceil(visible.length / columns);
   const grid = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = grid.current!;
@@ -288,7 +295,7 @@ export function Grid({
         </button>
       </div>
       <div className="lr-grid" ref={grid} style={{ gridTemplateColumns: `repeat(${columns}, auto)` }}>
-        {[undefined, ...visible].map((v) => {
+        {visible.map((v) => {
           const image = frames.get(hold ? 'original' : (v?.id ?? 'original'))?.image;
           const frame = image ?? frames.get('original')?.image;
           const ratio = frame ? frame.width / frame.height : 1;

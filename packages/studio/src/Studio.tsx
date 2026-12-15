@@ -9,18 +9,21 @@ import {
   Moon,
   SquareDashed,
   Download,
+  Sparkles,
   Plus,
   Check,
   Images,
   GalleryHorizontalEnd,
 } from 'lucide-react';
-import { createDefaultRecipe } from '@lookroom/core';
+import { createDefaultRecipe, type ExportPrefill } from '@lookroom/core';
 import type { StudioAdapter } from './adapter.js';
 import { i18n, variantName, type Locale } from './i18n.js';
 import { useWorkspace } from './workspace.js';
 import { createStudioRenderer, type Frames } from './renderer.js';
 import { Compare, Grid, Picture, VariantMenu } from './Compare.js';
 import { Inspector } from './Inspector.js';
+import { CommandDialog } from './Command.js';
+import { useCommand } from './useCommand.js';
 import { ExportDialog } from './Export.js';
 import { shortcut } from './controls.js';
 function Thumbnail({ adapter, id }: { adapter: StudioAdapter; id: string }) {
@@ -56,15 +59,16 @@ export interface StudioProps {
   adapter: StudioAdapter;
   extraHeaderSlot?: ReactNode | ((context: HeaderContext) => ReactNode);
   extraPanelSlot?: ReactNode;
+  extraCommandSlot?: (context: HeaderContext) => ReactNode;
 }
 const original = createDefaultRecipe();
-export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: StudioProps) {
+export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extraCommandSlot }: StudioProps) {
   const [locale, language] = useState<Locale>(() => (preference('lookroom.locale') === 'en' ? 'en' : 'ko'));
   const [dark, theme] = useState(() => preference('lookroom.theme') === 'dark');
   const [film, toggleFilm] = useState(() => globalThis.innerWidth > 1020),
     [safe, guide] = useState(false),
     [sync, exposure] = useState(false);
-  const [modal, show] = useState(false),
+  const [modal, show] = useState<ExportPrefill>(),
     [hover, preview] = useState<string>(),
     [hold, press] = useState(false),
     [split, move] = useState(0.5);
@@ -75,6 +79,32 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
       adapter,
       t,
     );
+  const context: HeaderContext = { state, run, notify, locale, theme: dark ? 'dark' : 'light' };
+  const command = useCommand({
+    adapter,
+    state,
+    run,
+    notify,
+    locale,
+    openExport: show,
+    closeExport: () => show(undefined),
+    apply(action) {
+      switch (action.type) {
+        case 'theme':
+          theme(action.value === 'dark');
+          return () => theme(dark);
+        case 'locale':
+          language(action.value);
+          return () => language(locale);
+        case 'safeGuide':
+          guide(action.value === 'toggle' ? !safe : action.value === '1:1');
+          return () => guide(safe);
+        case 'filmstrip':
+          toggleFilm(action.value === 'toggle' ? !film : action.value);
+          return () => toggleFilm(film);
+      }
+    },
+  });
   const photo = state?.photos.find((p) => p.id === state.activePhotoId),
     photoId = photo?.id;
   const variants = useMemo(
@@ -158,7 +188,12 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
     });
   }
   function history(action: 'undo' | 'redo') {
+    if (action === 'undo' && command.undo) return command.undo();
     run(() => adapter.history(action));
+  }
+  function exportDialog() {
+    command.dismiss();
+    show({});
   }
   function addFiles(files: FileList | null) {
     if (!files?.length || !adapter.addPhotos) return;
@@ -176,8 +211,14 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
       const el = e.target as HTMLElement;
-      if (!photo || modal || menu || el.isContentEditable || e.defaultPrevented) return;
-      const key = shortcut(e, el.tagName);
+      if (!photo || modal || menu || e.defaultPrevented || el.isContentEditable) return;
+      const key = shortcut(e, command.open ? 'DIALOG' : el.tagName);
+      if (key === 'command' && adapter.runCommand) {
+        e.preventDefault();
+        if (!command.busy && !e.repeat) command.show(!command.open);
+        return;
+      }
+      if (command.open) return;
       if (!key) return;
       e.preventDefault();
       if (e.repeat) return;
@@ -190,7 +231,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
           compareTarget: left ? 'original' : (other?.id ?? 'original'),
           ...(!active && variants.length > 1 ? { activeVariantId: variants[1].id } : {}),
         });
-      } else if (key === 'export') show(true);
+      } else if (key === 'export') exportDialog();
       else if (key === 'undo' || key === 'redo') history(key);
       else if (variants[+key - 1]) choose(variants[+key - 1].id);
     }
@@ -271,10 +312,23 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
             <span aria-current={locale === 'ko'}>{t.ko}</span> /{' '}
             <span aria-current={locale === 'en'}>{t.en}</span>
           </button>
-          {typeof extraHeaderSlot === 'function'
-            ? extraHeaderSlot({ state, run, notify, locale, theme: dark ? 'dark' : 'light' })
-            : extraHeaderSlot}
-          <button className="lr-primary" aria-label={t.export} disabled={!photo} onClick={() => show(true)}>
+          {adapter.runCommand && (
+            <button
+              className="lr-command-trigger"
+              aria-haspopup="dialog"
+              aria-expanded={command.open}
+              aria-label={t.command}
+              title={t.command + ' (⌘K / Ctrl+K)'}
+              disabled={!photo || command.busy}
+              onClick={() => command.show(true)}
+            >
+              <Sparkles />
+              <span>{t.command}</span>
+              <kbd>⌘K</kbd>
+            </button>
+          )}
+          {typeof extraHeaderSlot === 'function' ? extraHeaderSlot(context) : extraHeaderSlot}
+          <button className="lr-primary" aria-label={t.export} disabled={!photo} onClick={exportDialog}>
             <Download />
             <span>{t.export}</span>
           </button>
@@ -445,15 +499,34 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
               extra: extraPanelSlot,
             }}
           />
+          {command.open && (
+            <CommandDialog
+              adapter={adapter}
+              locale={locale}
+              grid={grid}
+              catalog={catalog}
+              recipe={active?.recipe}
+              close={() => command.show(false)}
+              submit={(prompt) => command.execute(prompt)}
+            >
+              {extraCommandSlot?.(context)}
+            </CommandDialog>
+          )}
           {modal && (
             <ExportDialog
               t={t}
-              close={() => show(false)}
+              close={() => {
+                show(undefined);
+                command.dismiss();
+              }}
+              prefill={modal}
               adapter={adapter}
               photo={photo.id}
               photoCount={state.photos.length}
               settled={settled}
-            />
+            >
+              {command.toast}
+            </ExportDialog>
           )}
         </>
       ) : (
@@ -492,7 +565,8 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot }: Stu
           }}
         />
       )}
-      {toast && (
+      {!modal && command.toast}
+      {toast && !command.toast && (
         <div className="lr-toast" role="status">
           {toast}
         </div>
