@@ -4,9 +4,11 @@ import { strToU8, strFromU8 } from 'fflate';
 
 export function encodeRecipe(recipe: Recipe) {
   const defaults = createDefaultRecipe();
+  const portableRecipe = validateRecipe(recipe);
+  portableRecipe.effects.focus.maskRef = null;
   // Keep arrays and changed groups intact, omitting unchanged v1 defaults.
   const patch = Object.fromEntries(
-    Object.entries(validateRecipe(recipe)).filter(
+    Object.entries(portableRecipe).filter(
       ([key, value]) =>
         ['id', 'name', 'version'].includes(key) ||
         JSON.stringify(value) !== JSON.stringify(defaults[key as keyof Recipe]),

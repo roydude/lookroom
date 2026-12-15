@@ -1,0 +1,42 @@
+.lr .lr-focus {
+  font-size: 12px;
+  padding: 6px 0 2px;
+  & > b { display: block; font-size: 13px; margin-bottom: 8px; }
+  & .lr-segment { margin-bottom: 5px; }
+  & .lr-segment button { padding: 5px 2px; }
+  & .lr-invert, & .lr-focus-actions { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+  & .lr-invert input { margin: 0; }
+  & .lr-focus-actions button { flex: auto; background: var(--shade); justify-content: center; }
+  & .lr-focus-actions button[aria-pressed=true] { color: var(--focus); box-shadow: inset 0 0 0 1px; }
+  & .lr-pack {
+    margin: 8px 0;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--base);
+    text-wrap: pretty;
+    word-break: keep-all;
+    & p { margin: 0 0 8px; line-height: 1.55; }
+    & progress { width: 100%; accent-color: var(--focus); }
+  }
+}
+.lr .lr-inspector .lr-scroll > .lr-focus {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  margin-top: 16px;
+}
+.lr .lr-frame[data-picking] {
+  cursor: crosshair;
+  & .lr-divider, & .lr-badge, & canvas:nth-child(2) { visibility: hidden; }
+  & .lr-reticle {
+    position: absolute;
+    pointer-events: none;
+    width: 36px;
+    height: 36px;
+    transform: translate(-50%, -50%);
+    border: 1.5px solid white;
+    box-shadow: 0 0 0 1px #0004, inset 0 0 0 1px #0004;
+    border-radius: 50%;
+    background: radial-gradient(white 2px, #0005 2px 3px, transparent 3px);
+  }
+}

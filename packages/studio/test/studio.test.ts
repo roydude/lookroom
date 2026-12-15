@@ -33,12 +33,16 @@ it('keeps both dictionaries complete and preserves custom names', () => {
   expect(i18n.ko).toMatchObject({ variant: '추가', delete: '삭제', deleted: '보정안을 삭제했어요' });
   expect(i18n.ko).toMatchObject({
     command: '명령',
+    chat: 'AI 채팅하기',
+    rename: '이름 바꾸기',
     instant: '즉시 실행',
     retryAi: 'AI 재분석',
     revert: '되돌리기',
   });
   expect(i18n.en).toMatchObject({
     command: 'Command',
+    chat: 'Chat with AI',
+    rename: 'Rename',
     instant: 'Instant',
     retryAi: 'Re-run with AI',
     revert: 'Undo',
@@ -50,7 +54,7 @@ it('keeps both dictionaries complete and preserves custom names', () => {
   expect(summary(variant, 'ko')).toBe('맑아요');
   expect(summary(variant, 'en')).toBe('Clean');
 });
-it('renders a localized menu with duplicate and delete actions', () => {
+it('offers rename before duplicate and delete in both locales', () => {
   for (const locale of ['ko', 'en'] as const) {
     const html = renderToStaticMarkup(
       createElement(VariantMenu, {
@@ -59,12 +63,15 @@ it('renders a localized menu with duplicate and delete actions', () => {
         y: 0,
         pending: false,
         close: vi.fn(),
+        rename: vi.fn(),
         duplicate: vi.fn(),
         remove: vi.fn(),
       }),
     );
     expect(html).toContain('role="menu"');
-    expect(html.match(/role="menuitem"/g)).toHaveLength(2);
+    expect(html.match(/role="menuitem"/g)).toHaveLength(3);
+    expect(html).toContain(i18n[locale].rename);
+    expect(html.indexOf(i18n[locale].rename)).toBeLessThan(html.indexOf(i18n[locale].duplicate));
     expect(html).toContain(i18n[locale].duplicate);
     expect(html).toContain(i18n[locale].delete);
   }

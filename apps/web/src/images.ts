@@ -1,4 +1,5 @@
 import { analyzeRgbaBuffer, type Analysis, type Recipe } from '@lookroom/core';
+import type { SubjectMask } from '@lookroom/engine/browser';
 import type { ExportJob } from './export.worker';
 import { zipSync } from 'fflate';
 export interface Asset {
@@ -52,6 +53,7 @@ export async function renderPhoto(
   quality: number,
   aspect: '1:1' | '3:2' | 'none',
   cube?: string,
+  subjectMask?: SubjectMask,
 ) {
   // Bound the working set for uncropped web exports. Rotations and crops
   // need the full frame to compute the final bounds without losing detail.
@@ -65,7 +67,7 @@ export async function renderPhoto(
   const image = await new Promise<ImageData>((resolve, reject) => {
     worker.onmessage = ({ data }) => (data.error ? reject(Error(data.error)) : resolve(data.image));
     worker.onerror = reject;
-    worker.postMessage({ pixels, recipe, cube } satisfies ExportJob, [pixels.data.buffer]);
+    worker.postMessage({ pixels, recipe, cube, subjectMask } satisfies ExportJob, [pixels.data.buffer]);
   }).finally(() => worker.terminate());
   const source = surface(image.width, image.height);
   source.putImageData(image, 0, 0);

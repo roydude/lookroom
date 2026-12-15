@@ -1,10 +1,18 @@
 import type { Recipe, CubeLut } from '@lookroom/core';
-import { renderRgba8 } from './pipeline.js';
+import { renderRgba8, type ApplyOptions } from './pipeline.js';
 export * from './pipeline.js';
-export function applyRecipeToImageData(imageData: ImageData, recipe: Recipe, lut?: CubeLut): ImageData {
-  const { data, width, height } = renderRgba8(imageData.data, imageData.width, imageData.height, recipe, {
-    lut,
-  });
+export function applyRecipeToImageData(
+  imageData: ImageData,
+  recipe: Recipe,
+  options: ApplyOptions | CubeLut = {},
+): ImageData {
+  const { data, width, height } = renderRgba8(
+    imageData.data,
+    imageData.width,
+    imageData.height,
+    recipe,
+    'domainMin' in options ? { lut: options } : options,
+  );
   return new ImageData(data, width, height);
 }
 export function downscaleImageData(image: ImageData, maxLongEdge = 1600) {

@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
 import sharp from 'sharp';
 import { presets } from '@lookroom/registry';
-import { parseCubeLut } from '@lookroom/core';
+import { parseCubeLut, createDefaultRecipe, mergeRecipe } from '@lookroom/core';
+import { renderCompareSheet, renderImageFile } from '@lookroom/engine';
 import { runCli, createStudioServer } from '../src/index.js';
 import { deleteVariant, mutate, rewind, readState } from '../src/workspace.js';
 import type { StudioState, ServerMessage } from '../src/contract.js';
@@ -564,6 +565,150 @@ it('tracks transient UI actions separately from undoable edits, checkpoints and 
     expect(items.at(-1).action).toBe('undo');
     expect(new Set(items.map((entry: { id: string }) => entry.id)).size).toBe(50);
     expect((await api('history/undo', {})).variants).toHaveLength(0);
+  } finally {
+    await close();
+  }
+});
+
+it('accepts only bounded PNG masks for known photos and keeps mask storage out of history', async () => {
+  const { api, url, close } = await commands();
+  try {
+    const { activePhotoId: id, revision } = await api('state');
+    const endpoint = url + '/api/masks/' + id;
+    const put = (data: Uint8Array, path = endpoint) =>
+      fetch(path, {
+        method: 'PUT',
+        body: new Uint8Array(data),
+        headers: { 'Content-Type': 'image/png' },
+      });
+    expect((await fetch(endpoint)).status).toBe(404);
+    expect((await put(await readFile(file('a.jpg')))).status).toBe(400);
+    expect((await put(await sharp(file('a.jpg')).png().toBuffer())).status).toBe(400);
+    const png = await sharp(Buffer.from([255, 255, 255, 255, 77, 77, 77, 255]), {
+      raw: { width: 2, height: 1, channels: 4 },
+    })
+      .png()
+      .toBuffer();
+    expect((await put(png, url + '/api/masks/missing')).status).toBe(404);
+    expect((await put(png, url + '/api/masks/..%2Fstate')).status).toBe(404);
+    expect((await put(png.subarray(0, 36))).status).toBe(400);
+    expect((await put(png)).status).toBe(200);
+    expect((await put(new Uint8Array(8 * 1024 * 1024 + 1))).status).toBe(413);
+    expect(await readFile(file('.lookroom/masks/' + id + '.png'))).toEqual(png);
+    const get = await fetch(endpoint);
+    expect(get.headers.get('content-type')).toBe('image/png');
+    expect(Buffer.from(await get.arrayBuffer())).toEqual(png);
+    expect((await api('state')).revision).toBe(revision);
+    const legacy = file('.lookroom/masks/subject-' + id + '.png');
+    await writeFile(legacy, png);
+    await rm(file('.lookroom/masks/' + id + '.png'));
+    expect(Buffer.from(await (await fetch(url + '/api/masks/subject-' + id)).arrayBuffer())).toEqual(png);
+  } finally {
+    await close();
+  }
+});
+
+it('renders masks in apply, compare and batch, rebinding a synced subject look per photo', async () => {
+  const width = 120,
+    height = 80;
+  const texture = Buffer.from(Array.from({ length: width * height }, (_, i) => (i % 4 < 2 ? 234 : 14)));
+  const png = await sharp(texture, { raw: { width, height, channels: 1 } })
+    .png()
+    .toBuffer();
+  await Promise.all(['a', 'b'].map((name) => writeFile(file(name + '.png'), png)));
+  const { api, url, close } = await commands();
+  try {
+    const { photos }: StudioState = await api('state');
+    const [a, b] = ['a.png', 'b.png'].map((name) => photos.find((p) => p.name === name)!);
+    const subjectMask = {
+      width: 4,
+      height: 1,
+      data: Uint8Array.of(255, 255, 0, 0),
+    };
+    const mask = await sharp(subjectMask.data, {
+      raw: { width: 4, height: 1, channels: 1 },
+    })
+      .toColourspace('b-w')
+      .png()
+      .toBuffer();
+    expect(
+      (
+        await fetch(url + '/api/masks/' + a.id, {
+          method: 'PUT',
+          body: new Uint8Array(mask),
+        })
+      ).ok,
+    ).toBe(true);
+    const recipe = mergeRecipe(createDefaultRecipe(), {
+      effects: {
+        focus: { mode: 'subject', amount: 90, maskRef: 'subject-' + a.id },
+      },
+    });
+    await writeFile(file('r.json'), JSON.stringify(recipe));
+    const variants = [
+      recipe,
+      createDefaultRecipe(),
+      mergeRecipe(recipe, { effects: { focus: { maskRef: a.id } } }),
+    ];
+    await writeFile(file('v.json'), JSON.stringify(variants));
+    const compare = (a: string, b: string) =>
+      Promise.all([a, b].map((p) => readFile(file(p)))).then(([x, y]) => x.equals(y));
+    await cli('apply', 'a.png', '--recipe', 'r.json', '--out', 'applied.png');
+    await renderImageFile(a.path, recipe, {
+      outPath: file('expected.png'),
+      target: 'original',
+      format: 'png',
+      subjectMask,
+      thumbnail: { enabled: false },
+    });
+    expect(await compare('applied.png', 'expected.png')).toBe(true);
+    await api('sync-tone', {});
+    const state = await readState(dir);
+    const copy = state.variants.find((v) => v.photoId === b.id)!;
+    expect(copy.recipe.effects.focus.maskRef).toBe('subject-' + b.id);
+    await cli('export', 'a.png', 'b.png', '--recipe', 'r.json', '--target', 'original');
+    await renderImageFile(a.path, recipe, {
+      outPath: file('expected.jpg'),
+      target: 'original',
+      subjectMask,
+      thumbnail: { enabled: false },
+    });
+    expect(await compare('export/a.jpg', 'expected.jpg')).toBe(true);
+    expect(await compare('export/a.jpg', 'export/b.jpg')).toBe(false);
+    await api('export', { photoIds: [a.id], target: 'original' });
+    expect(await compare('export/a.jpg', 'expected.jpg')).toBe(true);
+    await cli('compare', 'a.png', '--recipes', 'v.json', '--out', 'sheet.png', '--locale', 'en');
+    await renderCompareSheet(a.path, variants, file('expected-sheet.png'), {
+      locale: 'en',
+      subjectMask,
+    });
+    expect(await compare('sheet.png', 'expected-sheet.png')).toBe(true);
+  } finally {
+    await close();
+  }
+});
+
+it('restores a renamed look and fills in focus defaults for legacy state and history', async () => {
+  const { api, close } = await commands();
+  try {
+    const state: StudioState = await api('variants', { name: 'Before' });
+    const id = state.activeVariantId!;
+    const renamed = await api('variants/' + id, { name: 'After', recipe: {} }, 'PUT');
+    expect(renamed.variants[0].name).toBe('After');
+    expect(renamed.variants[0].recipe).toEqual(state.variants[0].recipe);
+    for (const name of ['.lookroom/state.json', '.lookroom/history.jsonl']) {
+      const old = (await read(name))
+        .trim()
+        .split('\n')
+        .map((line) =>
+          JSON.stringify(JSON.parse(line), (key, value) => (key === 'focus' ? undefined : value)),
+        );
+      await writeFile(file(name), old.join('\n') + '\n');
+    }
+    expect((await api('state')).variants[0].recipe.effects.focus.mode).toBe('off');
+    expect((await api('history')).items[0].labelEn).toBe('Renamed look');
+    const undone = await api('history/undo', {});
+    expect(undone.variants).toEqual(state.variants);
   } finally {
     await close();
   }

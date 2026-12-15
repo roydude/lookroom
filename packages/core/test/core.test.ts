@@ -139,3 +139,40 @@ it('isolates mutable default points across recipes and channels', () => {
   expect(first.curves.red[0][1]).toBe(0);
   expect(c.createDefaultRecipe().curves.luma[0][1]).toBe(0);
 });
+
+it('defaults legacy recipes, validates focus and reports one localized chip per change', () => {
+  const { focus: _focus, ...legacy } = base.effects;
+  const migrated = c.validateRecipe({ ...base, effects: legacy });
+  expect(migrated.effects.focus).toEqual({
+    mode: 'off',
+    amount: 0,
+    feather: 35,
+    center: [0.5, 0.5],
+    radius: 0.36,
+    invert: false,
+    maskRef: null,
+  });
+  migrated.effects.focus.center[0] = 0;
+  expect(c.createDefaultRecipe().effects.focus.center).toEqual([0.5, 0.5]);
+  const center: [number, number] = [-0.1, 2];
+  const invalid = { effects: { focus: { radius: 1, amount: -10, feather: 115, center } } };
+  expect(() => c.mergeRecipe(base, invalid)).toThrow();
+  expect(c.clampRecipe(invalid).effects.focus).toMatchObject({
+    radius: 0.85,
+    amount: 0,
+    feather: 100,
+    center: [0, 1],
+  });
+  expect(center).toEqual([-0.1, 2]);
+  expect(c.getCapabilities().parameters['effects.focus.radius']).toMatchObject({ min: 0.08, max: 0.85 });
+  expect(() => c.mergeRecipe(base, { effects: { focus: { maskRef: '../outside' } } })).toThrow();
+  const r = c.mergeRecipe(base, {
+    effects: { focus: { mode: 'subject', amount: 45, maskRef: 'subject-id' } },
+  });
+  expect(c.summarizeRecipeChips(r, 'ko')).toEqual(['배경 흐리기 45']);
+  expect(c.summarizeRecipeChips(r, 'en')).toEqual(['Background blur 45']);
+  const inverse = c.mergeRecipe(r, { effects: { focus: { invert: true } } });
+  expect(c.summarizeRecipeChips(inverse, 'ko', r)).toEqual(['포커스 아웃 45']);
+  expect(c.summarizeRecipeChips(inverse, 'en', r)).toEqual(['Focus-out 45']);
+  expect(c.summarizeRecipeChips(base, 'en', inverse)).toEqual(['Focus off']);
+});

@@ -3,7 +3,7 @@ import { readFile, writeFile, rename, mkdir, readdir, appendFile, truncate, stat
 import { join, resolve, basename, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import lockfile from 'proper-lockfile';
-import { formatHistoryItem, withoutVariant } from './contract.js';
+import { formatHistoryItem, recipeForPhoto, withoutVariant } from './contract.js';
 import {
   createDefaultRecipe,
   diffRecipes,
@@ -31,14 +31,21 @@ export async function atomic(file: string, data: string | Buffer) {
 }
 export async function readState(root: string): Promise<StudioState> {
   if (!existsSync(statePath(root))) throw Error('Workspace missing. Run lookroom init');
-  return JSON.parse(await readFile(statePath(root), 'utf8'));
+  const state: StudioState = JSON.parse(await readFile(statePath(root), 'utf8'));
+  for (const v of state.variants) v.recipe = recipeForPhoto(v.recipe, v.photoId);
+  return state;
 }
 const log = (root: string) => join(folder(root), 'history.jsonl');
 export async function history(root: string): Promise<RecordEntry[]> {
   return (await readFile(log(root), 'utf8'))
     .split('\n')
     .filter(Boolean)
-    .map((line) => JSON.parse(line));
+    .map((line) => {
+      const event: RecordEntry = JSON.parse(line);
+      for (const { before, after } of event.edits)
+        for (const v of [before, after]) if (v) v.recipe = recipeForPhoto(v.recipe, v.photoId);
+      return event;
+    });
 }
 export function photo(s: StudioState, path: string) {
   let p = s.photos.find((x) => x.path === path);
@@ -63,7 +70,12 @@ export function current(s: StudioState, p: Photo) {
   return p.activeVariantId ? variant(s, p.activeVariantId).recipe : createDefaultRecipe();
 }
 export function makeVariant(p: Photo, recipe: Recipe, name = recipe.name): Variant {
-  return { id: randomUUID(), photoId: p.id, recipe, name };
+  return {
+    id: randomUUID(),
+    photoId: p.id,
+    recipe: recipeForPhoto(recipe, p.id),
+    name,
+  };
 }
 export function selection({ activePhotoId, activeVariantId, compareMode, compareTarget, split }: Selection) {
   return { activePhotoId, activeVariantId, compareMode, compareTarget, split };
@@ -209,7 +221,7 @@ export async function mutate(
   });
 }
 export async function initialize(root: string) {
-  for (const dir of ['cache', 'presets', 'variants'])
+  for (const dir of ['cache', 'presets', 'variants', 'masks'])
     await mkdir(join(folder(root), dir), { recursive: true });
   await appendFile(log(root), '');
   return mutate(

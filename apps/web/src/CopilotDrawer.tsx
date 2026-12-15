@@ -168,7 +168,6 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
     <>
       <div className="web-tools" ref={drawer}>
         <button
-          title={t.mine}
           aria-label={t.mine}
           aria-pressed={panel === 'mine'}
           onClick={() => {
@@ -179,7 +178,7 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
           <Bookmark />
           <span>{t.mine}</span>
         </button>
-        <button title={t.share} aria-label={t.share} disabled={!active} onClick={share}>
+        <button aria-label={t.share} disabled={!active} onClick={share}>
           <Link2 />
           <span>{t.share}</span>
         </button>
@@ -194,7 +193,7 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
           >
             <div className="lr-row">
               <strong>{panel === 'copy' ? t.share : t[panel]}</strong>
-              <button title={t.close} onClick={() => open(undefined)}>
+              <button aria-label={t.close} onClick={() => open(undefined)}>
                 <X />
               </button>
             </div>
@@ -235,6 +234,7 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
                   <div className="lr-row" key={r.id}>
                     <button
                       className="web-saved"
+                      data-tooltip={r.name}
                       onClick={() =>
                         run(
                           () => adapter.applyMyRecipe(r.id),
@@ -245,7 +245,7 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
                       {r.name}
                     </button>
                     <button
-                      title={t.remove}
+                      aria-label={t.remove}
                       onClick={() =>
                         run(
                           () => adapter.removeMyRecipe(r.id),

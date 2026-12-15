@@ -15,6 +15,7 @@ import {
 } from '@lookroom/core';
 import { renderImageFile, renderCompareSheet } from '@lookroom/engine';
 import { getCatalogItem } from '@lookroom/registry';
+import { subjectMaskFor } from './masks.js';
 import { analyze, report, batch, convert, items, lutFor, exportSchema, guardOutputs } from './media.js';
 import {
   atomic,
@@ -223,6 +224,7 @@ export async function execute(args: string[], base = process.cwd()): Promise<Rec
         outPath,
         format,
         lut,
+        subjectMask: recipe.effects.focus.mode === 'subject' ? await subjectMaskFor(root, p?.id) : undefined,
         target: o.out ? 'original' : 'naver-blog',
         maxWidth: 1200,
         stripGps: true,
@@ -241,7 +243,7 @@ export async function execute(args: string[], base = process.cwd()): Promise<Rec
     case 'compare': {
       const file = input(),
         outPath = path(o.out ?? 'compare-sheet.png');
-      await readState(root);
+      const photoId = (await readState(root)).photos.find((p) => p.path === file)?.id;
       if (extname(outPath).toLowerCase() !== '.png') throw Error('Comparison output must end in .png');
       const raw = await readJson(path(required(o.recipes, '--recipes')));
       const recipes = variantsSchema.parse(raw?.variants ?? raw).map((v) => {
@@ -256,7 +258,14 @@ export async function execute(args: string[], base = process.cwd()): Promise<Rec
       }
       await guardOutputs(root, [file], [outPath]);
       await mkdir(dirname(outPath), { recursive: true });
-      const result = await renderCompareSheet(file, recipes, outPath, { locale, luts });
+      const subjectMask = recipes.some((r) => r.effects.focus.mode === 'subject')
+        ? await subjectMaskFor(root, photoId)
+        : undefined;
+      const result = await renderCompareSheet(file, recipes, outPath, {
+        locale,
+        luts,
+        subjectMask,
+      });
       const state = await mutate(
         root,
         (s) => {

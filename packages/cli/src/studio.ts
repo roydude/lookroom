@@ -24,7 +24,8 @@ import {
 } from '@lookroom/core';
 import { decodeImageFile } from '@lookroom/engine';
 import { createAgentBridge } from './agent.js';
-import { commandHistory, commandResponse, planCommand } from './contract.js';
+import { maskByteLimit, readMaskPng, writeMaskPng } from './masks.js';
+import { commandHistory, commandResponse, planCommand, recipeForPhoto } from './contract.js';
 import { analyze, batch, convert, cubeText, exportSchema, items, synced } from './media.js';
 import {
   applyEdits,
@@ -87,15 +88,18 @@ async function hydrate(root: string) {
     }
   });
 }
-async function body(req: IncomingMessage) {
+async function bytes(req: IncomingMessage, limit = 16 * 1024 * 1024) {
   const buffers: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 16 * 1024 * 1024) throw Error('Request too large');
+    if (size > limit) throw Error('Request too large');
     buffers.push(chunk);
   }
-  return JSON.parse(Buffer.concat(buffers).toString() || '{}');
+  return Buffer.concat(buffers);
+}
+async function body(req: IncomingMessage) {
+  return JSON.parse((await bytes(req)).toString() || '{}');
 }
 async function preview(path: string, size?: number) {
   const { data, width, height } = await decodeImageFile(path);
@@ -240,7 +244,13 @@ export async function createStudioServer(options: StudioOptions = {}) {
         if (message.type !== 'update_variant') throw Error('Unknown message');
         const { recipe, name } = updateSchema.parse(message);
         const v = variant(s, z.string().parse(message.id));
-        const changes = [edit(v, { ...v, name: name ?? v.name, recipe: mergeRecipe(v.recipe, recipe) })];
+        const changes = [
+          edit(v, {
+            ...v,
+            name: name ?? v.name,
+            recipe: recipeForPhoto(mergeRecipe(v.recipe, recipe), v.photoId),
+          }),
+        ];
         applyEdits(s, changes);
         select(s, { activePhotoId: v.photoId, activeVariantId: v.id });
         return changes;
@@ -364,6 +374,21 @@ export async function createStudioServer(options: StudioOptions = {}) {
       const url = new URL(req.url!, 'http://localhost'),
         path = url.pathname,
         method = req.method;
+      const mask = path.match(/^\/api\/masks\/([a-zA-Z0-9_-]+)$/);
+      if (mask && (method === 'GET' || method === 'PUT')) {
+        const photo = (await readState(root)).photos.find(
+          (p) => p.id === mask[1] || 'subject-' + p.id === mask[1],
+        );
+        if (!photo) return json({ error: 'Unknown photo' }, 404);
+        if (method === 'GET') {
+          const png = await readMaskPng(root, photo.id);
+          return png ? sendBody('image/png', png) : json({ error: 'Mask not found' }, 404);
+        }
+        if (Number(req.headers['content-length']) > maskByteLimit)
+          return json({ error: 'Mask too large' }, 413);
+        await writeMaskPng(root, photo.id, await bytes(req, maskByteLimit));
+        return json({ ok: true });
+      }
       const match = path.match(/^\/api\/photos\/([^/]+)\/(original|thumbnail)$/);
       if (method === 'GET') {
         if (path === '/api/history') return json({ items: await appliedHistory(root) });

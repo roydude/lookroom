@@ -309,6 +309,29 @@ function singlePatch(text: string, recipe?: Recipe): RecipePatch | undefined {
   if (['필름 입자 추가', 'add film grain'].includes(text))
     return { effects: { grain: { amount: Math.min(100, (recipe?.effects.grain.amount ?? 0) + 15) } } };
   if (['수평 초기화', 'reset straighten'].includes(text)) return { geometry: { straighten: 0 } };
+  if (['포커스 끄기', '배경 흐리기 끄기', 'focus off', 'background blur off'].includes(text))
+    return { effects: { focus: { mode: 'off', amount: 0, invert: false } } };
+  const current = recipe?.effects.focus;
+  const mode = current && current.mode !== 'off' ? current.mode : 'radial';
+  if (['포커스 반전', 'invert focus'].includes(text))
+    return { effects: { focus: { mode, amount: current?.amount || 40, invert: !current?.invert } } };
+  const focus =
+    /^(배경 흐리기|background blur|포커스|focus|인물 모드|portrait blur|포커스 아웃|focus out)(?: (\d{1,3})%?)?$/.exec(
+      text,
+    );
+  if (focus) {
+    const amount = Number(focus[2] ?? 40);
+    if (amount > 100) return;
+    const invert = focus[1] === '포커스 아웃' || focus[1] === 'focus out';
+    const portrait = focus[1] === '인물 모드' || focus[1] === 'portrait blur';
+    return {
+      effects: {
+        focus: portrait
+          ? { mode: 'subject', amount, invert: false, maskRef: null }
+          : { mode, amount, invert },
+      },
+    };
+  }
   const amount = /^(?:보정 강도|강도|amount) ?(\d{1,3})%$/.exec(text);
   if (amount) return +amount[1] <= 150 ? { amount: +amount[1] / 100 } : undefined;
   const match = /^([a-z가-힣 ]+?) ?([+-]?\d{1,3}(?:\.\d+)?)$/.exec(text);

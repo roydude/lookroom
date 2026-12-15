@@ -4,6 +4,7 @@ import {
   mergeRecipe,
   recordCommandUsage,
   summarizeRecipeChips,
+  validateRecipe,
   type AgentCommandResult,
   type CommandRequest,
   type ExportPrefill,
@@ -27,6 +28,16 @@ export interface Variant {
   name: string;
   recipe: Recipe;
 }
+/** Hydrate legacy v1 recipes and bind reused looks to the destination photo's own mask. */
+export function recipeForPhoto(input: Recipe, photoId: string): Recipe {
+  const recipe = input.effects.focus ? input : validateRecipe(input);
+  const focus = recipe.effects.focus;
+  if (focus.mode !== 'subject' || focus.maskRef === 'subject-' + photoId) return recipe;
+  return mergeRecipe(recipe, {
+    effects: { focus: { maskRef: 'subject-' + photoId } },
+  });
+}
+
 /** compareTarget is 'original' or a variant ID on the active photo. split is normalized to [0, 1]. */
 export interface Selection {
   activePhotoId: string | null;
@@ -244,6 +255,8 @@ export interface StudioApi {
   'GET /api/state': Endpoint<never>;
   'GET /api/photos/:id/original': Endpoint<never, Blob>;
   'GET /api/photos/:id/thumbnail': Endpoint<never, Blob>;
+  'GET /api/masks/:id': Endpoint<never, Blob>;
+  'PUT /api/masks/:id': Endpoint<Blob, { ok: true }>;
   'GET /api/catalog': Endpoint<never, { items: CatalogEntry[] }>;
   'GET /api/luts/:name': Endpoint<never, string>;
   'PUT /api/state/selection': Endpoint<Partial<Selection>>;
@@ -297,9 +310,13 @@ export function planCommand(
       id: source?.id ?? uid(),
       photoId: photo.id,
       name: source?.name ?? r.name,
-      recipe: r,
+      recipe: recipeForPhoto(r, photo.id),
     };
-    edits.push({ before: source ?? null, after, changes: diffRecipes(source?.recipe ?? original, r) });
+    edits.push({
+      before: source ?? null,
+      after,
+      changes: diffRecipes(source?.recipe ?? original, after.recipe),
+    });
     if (source) state.variants[state.variants.indexOf(source)] = after;
     else state.variants.push(after);
     return after.id;

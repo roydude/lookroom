@@ -1,3 +1,4 @@
+@import './focus.css';
 @import './history.css';
 
 .lr {
@@ -483,14 +484,35 @@
   & .lr-strip .lr-tile {
     width: 126px;
   }
-  & .lr-strip .lr-tile span {
+  & input.lr-rename {
+    position: fixed;
+    z-index: 8;
+    height: 26px;
+    padding: 3px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--focus);
+    background: var(--panel);
+    box-shadow: 0 3px 14px rgb(0 0 0 / 18%);
+    font-size: 12px;
+  }
+  & .lr-tooltip {
+    position: fixed;
+    z-index: 100;
+    pointer-events: none;
+    width: max-content;
+    max-width: min(320px, 100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow: hidden;
     white-space: normal;
-    word-break: keep-all;
     overflow-wrap: anywhere;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-height: 1.3;
+    padding: 5px 9px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.45;
+    border-radius: 7px;
+    background: var(--ink);
+    color: var(--panel);
+    box-shadow: 0 3px 12px rgb(0 0 0 / 16%);
   }
   & .lr-tile canvas {
     height: 56px;
@@ -993,16 +1015,32 @@
 }
 
 .lr {
-  & .lr-command-trigger {
-    border-color: var(--line);
-    font-weight: 600;
+  & button.lr-command-trigger {
+    --tint: light-dark(#f1efff, #322a4b);
+    --glint: light-dark(#eef5ff, #242f49);
+    border: 1px solid transparent;
+    background:
+      linear-gradient(115deg, var(--tint), var(--glint)) padding-box,
+      linear-gradient(115deg, #ab8df6, #7a9aff) border-box;
+    color: light-dark(#4835a5, #dbd8ff);
+    box-shadow: 0 2px 7px rgb(108 86 218 / 12%);
+    font-weight: 650;
+    &:hover:not(:disabled),
+    &[aria-expanded='true'] {
+      --tint: light-dark(#e4dcff, #47356e);
+      --glint: light-dark(#deebff, #303f6b);
+      box-shadow: 0 2px 10px rgb(108 86 218 / 24%);
+    }
+    & svg {
+      fill: light-dark(#bfb1ff, #8062ef);
+    }
     & kbd {
-      color: var(--muted);
       font: inherit;
       font-size: 11px;
       font-weight: 500;
       padding: 0 4px;
-      background: var(--shade);
+      background: light-dark(#ffffffad, #ffffff12);
+      border: 1px solid rgb(132 119 211 / 26%);
       border-radius: 4px;
     }
   }

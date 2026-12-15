@@ -24,6 +24,8 @@ export interface StudioAdapter {
   loadState(): StateResult;
   loadHistory?(): Promise<HistoryItem[]>;
   loadCatalog(): Promise<CatalogEntry[]>;
+  loadSubjectMask?(photoId: string): Promise<Blob | null>;
+  saveSubjectMask?(photoId: string, maskPng: Blob): Promise<void>;
   loadProxy(id: string): Promise<Blob | ImageData>;
   loadThumbnail(id: string): Promise<Blob>;
   loadLut(name: string): Promise<string>;
@@ -70,6 +72,18 @@ export function createLocalStudioAdapter(base = ''): StudioAdapter {
     updateShortcuts: (input) =>
       input.action === 'delete' ? json('shortcuts', { id: input.id }, 'DELETE') : json('shortcuts', input),
     loadCatalog: async () => (await json('catalog')).items,
+    async loadSubjectMask(id) {
+      const res = await fetch(base + '/api/masks/' + encodeURIComponent(id));
+      if (res.status === 404) return null;
+      if (!res.ok) throw Error((await res.json()).error);
+      return res.blob();
+    },
+    async saveSubjectMask(id, maskPng) {
+      const res = await fetch(base + '/api/masks/' + encodeURIComponent(id), {
+        method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: maskPng,
+      });
+      if (!res.ok) throw Error((await res.json()).error);
+    },
     loadProxy: async (id) => (await request('photos/' + encodeURIComponent(id) + '/original?proxy=1')).blob(),
     loadThumbnail: async (id) => (await request('photos/' + encodeURIComponent(id) + '/thumbnail')).blob(),
     loadLut: async (name) => (await request('luts/' + encodeURIComponent(name))).text(),

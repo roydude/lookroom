@@ -211,11 +211,11 @@ export function CommandDock({
             )
           )}
           {pending || prompt.trim() ? (
-            <button key="run" className="lr-primary" title={t.runCommand} disabled={busy || !!pending}>
+            <button key="run" className="lr-primary" aria-label={t.runCommand} disabled={busy || !!pending}>
               {pending ? <LoaderCircle className="lr-spinner" aria-hidden /> : <ArrowUp />}
             </button>
           ) : (
-            <button key="close" type="button" title={t.close} onClick={close}>
+            <button key="close" type="button" aria-label={t.close} onClick={close}>
               <X />
             </button>
           )}
@@ -224,7 +224,7 @@ export function CommandDock({
           <>
             <div className="lr-wrap">
               {suggestions.map((text) => (
-                <button key={text} title={text} disabled={busy} onClick={() => run(text)}>
+                <button key={text} data-tooltip={text} disabled={busy} onClick={() => run(text)}>
                   <span>{text}</span>
                 </button>
               ))}
@@ -267,7 +267,7 @@ export function CommandDock({
                         {(s.hits === 1 ? t.shortcutUse : t.shortcutUses).replace('{n}', String(s.hits))}
                       </small>
                       <button
-                        title={t.delete}
+                        data-tooltip={t.delete}
                         aria-label={t.delete + ' ' + s.phrase}
                         disabled={busy}
                         onClick={() => update({ action: 'delete', id: s.id })}
@@ -305,7 +305,7 @@ export function CommandDock({
                       </button>
                       <button
                         type="button"
-                        title={t.close}
+                        aria-label={t.close}
                         onClick={() => {
                           save(false);
                           setError('');

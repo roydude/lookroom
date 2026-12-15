@@ -15,11 +15,14 @@ import {
   Images,
   GalleryHorizontalEnd,
 } from 'lucide-react';
-import { createDefaultRecipe, type ExportPrefill } from '@lookroom/core';
+import { useSubjectMask } from './Focus.js';
+import { mergeRecipe, createDefaultRecipe, type ExportPrefill } from '@lookroom/core';
 import type { StudioAdapter } from './adapter.js';
 import { i18n, variantName, type Locale } from './i18n.js';
 import { useWorkspace } from './workspace.js';
 import { createStudioRenderer, type Frames } from './renderer.js';
+import { useTooltips } from './useTooltips.js';
+import { VariantRename } from './VariantRename.js';
 import { Compare, Grid, Picture, VariantMenu } from './Compare.js';
 import { Inspector } from './Inspector.js';
 import { CommandDock } from './Command.js';
@@ -64,6 +67,8 @@ export interface StudioProps {
 }
 const original = createDefaultRecipe();
 export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extraCommandSlot }: StudioProps) {
+  const studioRoot = useRef<HTMLElement>(null);
+  useTooltips(studioRoot);
   const [locale, language] = useState<Locale>(() => (preference('lookroom.locale') === 'en' ? 'en' : 'ko'));
   const [dark, theme] = useState(() => preference('lookroom.theme') === 'dark');
   const [film, toggleFilm] = useState(() => globalThis.innerWidth > 1020),
@@ -119,12 +124,23 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
   const left = variants.find((v) => v.id === state?.compareTarget),
     right = hover ? variants.find((v) => v.id === hover) : active;
   const grid = state?.compareMode === 'grid';
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number }>();
+  const subject = useSubjectMask(adapter, photoId, variants.some(v=>v.recipe.effects.focus.mode==='subject'));
+  const [picking, setPicking] = useState(false);
+  const focusMode = active?.recipe.effects.focus.mode;
+  useEffect(() => {
+    if (grid || (focusMode !== 'radial' && focusMode !== 'tilt')) setPicking(false);
+  }, [grid, focusMode]);
+  useEffect(() => setPicking(false), [photoId]);
+  function pick(enabled: boolean) {
+    if (enabled && grid) mode(false);
+    setPicking(enabled);
+  }
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; anchor: HTMLElement; renaming?: boolean }>();
   const closeMenu = useCallback(() => setMenu(undefined), []);
   function openMenu(event: React.MouseEvent, id: string) {
     event.preventDefault();
     preview(undefined);
-    setMenu({ id, x: event.clientX, y: event.clientY });
+    setMenu({ id, x: event.clientX, y: event.clientY, anchor: event.currentTarget as HTMLElement });
   }
   const target = menu?.id === 'draft' ? active : variants.find((v) => v.id === menu?.id);
   useEffect(() => {
@@ -167,8 +183,8 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
     };
   }, [photoId, adapter]);
   useEffect(() => {
-    renderer.current?.request(variants, grid ? variants.map((v) => v.id) : [left?.id ?? '', right?.id ?? '']);
-  }, [adapter, photoId, variants, grid, left?.id, right?.id]);
+    renderer.current?.request(variants, grid ? variants.map((v) => v.id) : [left?.id ?? '', right?.id ?? ''], subject.mask);
+  }, [adapter, photoId, variants, grid, left?.id, right?.id, subject.mask]);
   useEffect(() => {
     move(state?.split ?? 0.5);
   }, [state?.split]);
@@ -216,6 +232,10 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
     function keydown(e: KeyboardEvent) {
       const el = e.target as HTMLElement;
       if (!photo || modal || menu || e.defaultPrevented || el.isContentEditable) return;
+      if (picking && e.key === 'Escape' && !command.open) {
+        setPicking(false);
+        return;
+      }
       const key = shortcut(e, command.open ? 'DIALOG' : el.tagName);
       if (key === 'command' && adapter.runCommand) {
         e.preventDefault();
@@ -256,6 +276,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
   });
   return (
     <section
+      ref={studioRoot}
       className={'lr' + (dark ? ' lr-dark' : '') + (film ? ' lr-open' : '')}
       lang={locale}
       onDragOver={(e) => {
@@ -270,7 +291,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
     >
       <header>
         <div className="lr-tools">
-          <button title={t.film} aria-pressed={film} onClick={() => toggleFilm(!film)}>
+          <button aria-label={t.film} aria-pressed={film} onClick={() => toggleFilm(!film)}>
             <PanelLeft />
           </button>
           <b className="lr-brand">
@@ -284,25 +305,25 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
         </div>
         <div className="lr-tools">
           <div className="lr-segment">
-            <button aria-label={t.split} aria-pressed={!grid} disabled={!photo} onClick={() => mode(false)}>
+            <button aria-label={t.split} data-tooltip={t.splitTip} aria-pressed={!grid} disabled={!photo} onClick={() => mode(false)}>
               <Columns2 />
               <span>{t.split}</span>
             </button>
-            <button aria-label={t.grid} aria-pressed={grid} disabled={!photo} onClick={() => mode(true)}>
+            <button aria-label={t.grid} data-tooltip={t.gridTip} aria-pressed={grid} disabled={!photo} onClick={() => mode(true)}>
               <LayoutGrid />
               <span>{t.grid}</span>
             </button>
           </div>
-          <button title={t.safe} disabled={grid} aria-pressed={safe} onClick={() => guide(!safe)}>
+          <button aria-label={t.safe} disabled={grid} aria-pressed={safe} onClick={() => guide(!safe)}>
             <SquareDashed />
             1:1
           </button>
         </div>
         <div className="lr-tools">
-          <button title={t.undo} disabled={!photo} onClick={() => history('undo')}>
+          <button aria-label={t.undo} data-tooltip={t.undo + ' (⌘Z)'} disabled={!photo} onClick={() => history('undo')}>
             <Undo2 />
           </button>
-          <button title={t.redo} disabled={!photo} onClick={() => history('redo')}>
+          <button aria-label={t.redo} data-tooltip={t.redo + ' (⇧⌘Z)'} disabled={!photo} onClick={() => history('redo')}>
             <Redo2 />
           </button>
           {adapter.loadHistory && (
@@ -315,33 +336,33 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
               closeCommand={() => command.show(false)}
             />
           )}
-          <button title={t.theme} onClick={() => theme(!dark)}>
+          <button aria-label={dark ? t.lightTheme : t.darkTheme} onClick={() => theme(!dark)}>
             {dark ? <Sun /> : <Moon />}
           </button>
           <button
             className="lr-language"
-            title={t.language}
+            aria-label={t.languageTip}
             onClick={() => language(locale === 'en' ? 'ko' : 'en')}
           >
             <span aria-current={locale === 'ko'}>{t.ko}</span> /{' '}
             <span aria-current={locale === 'en'}>{t.en}</span>
           </button>
+          {typeof extraHeaderSlot === 'function' ? extraHeaderSlot(context) : extraHeaderSlot}
           {adapter.runCommand && (
             <button
               className="lr-command-trigger"
               aria-haspopup="dialog"
               aria-expanded={command.open}
-              aria-label={t.command}
-              title={t.command + ' (⌘K / Ctrl+K)'}
+              aria-label={t.chat}
+              data-tooltip={t.chat + ' (⌘K / Ctrl+K)'}
               disabled={!photo || command.busy}
               onClick={() => command.show(!command.open)}
             >
               <Sparkles />
-              <span>{t.command}</span>
+              <span>{t.chat}</span>
               <kbd>⌘K</kbd>
             </button>
           )}
-          {typeof extraHeaderSlot === 'function' ? extraHeaderSlot(context) : extraHeaderSlot}
           <button className="lr-primary" aria-label={t.export} disabled={!photo} onClick={exportDialog}>
             <Download />
             <span>{t.export}</span>
@@ -375,7 +396,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
                 className="lr-tile"
                 key={p.id}
                 aria-pressed={p.id === photoId}
-                title={p.name}
+                data-tooltip={p.name}
                 onClick={() => {
                   select({
                     activePhotoId: p.id,
@@ -388,7 +409,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
                 <Thumbnail id={p.id} adapter={adapter} />
                 <span>{p.name}</span>
                 {p.activeVariantId && (
-                  <i title={t.edited}>
+                  <i aria-label={t.edited}>
                     <Check />
                   </i>
                 )}
@@ -433,6 +454,10 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
               ) : (
                 <Compare
                   key={photo.id}
+                  pickPoint={picking && active ? (center) => {
+                    edit(mergeRecipe(active.recipe, {effects:{focus:{center}}}));
+                    setPicking(false);
+                  } : undefined}
                   {...{ photo, frames, locale, left, right, split, setSplit: position, safe, hold }}
                 />
               )}
@@ -455,7 +480,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
               {[undefined, ...variants].map((v) => (
                 <button
                   key={v?.id ?? 'original'}
-                  title={variantName(v, locale)}
+                  data-tooltip={variantName(v, locale)}
                   className="lr-tile"
                   onContextMenu={v ? (e) => openMenu(e, v.id) : undefined}
                   aria-pressed={active === v}
@@ -469,7 +494,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
               ))}
               <button
                 className="lr-add"
-                title={t.variant}
+                aria-label={t.variant}
                 onClick={() =>
                   run(() =>
                     adapter.addVariant(
@@ -520,6 +545,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
               photo,
               active,
               recipe: active?.recipe ?? original,
+              subject, picking, pick,
               edit,
               add: (recipe) => run(() => adapter.addVariant({ photoId, recipe })),
               catalog,
@@ -562,13 +588,25 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
           )}
         </div>
       )}
-      {menu && target && (
+      {menu?.renaming && target && (
+        <VariantRename
+          anchor={menu.anchor}
+          initial={variantName(target, locale)}
+          locale={locale}
+          close={closeMenu}
+          commit={(name) => {
+            if (name !== target.name) run(() => adapter.updateVariant(target.id, { name, recipe: {} }));
+          }}
+        />
+      )}
+      {menu && !menu.renaming && target && (
         <VariantMenu
           x={menu.x}
           y={menu.y}
           locale={locale}
           close={closeMenu}
           pending={target.id === 'draft'}
+          rename={() => setMenu({ ...menu, renaming: true })}
           duplicate={() => {
             closeMenu();
             run(() => adapter.addVariant({ duplicateOf: target.id }));

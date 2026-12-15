@@ -84,7 +84,7 @@ export function bakeRecipeToCubeLut(
   const point = mergeRecipe(recipe, {
     geometry: { straighten: 0, crop: { x: 0, y: 0, w: 1, h: 1, aspect: 'free' } },
     detail: { texture: 0, clarity: 0, dehaze: 0, sharpening: 0 },
-    effects: { grain: { amount: 0 }, vignette: { amount: 0 } },
+    effects: { focus: { mode: 'off' }, grain: { amount: 0 }, vignette: { amount: 0 } },
   });
   const data = new Float32Array(3 * size ** 3),
     m = size - 1;

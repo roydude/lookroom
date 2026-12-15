@@ -22,8 +22,9 @@ type Props = {
   setSplit: (x: number) => void;
   safe: boolean;
   hold: boolean;
+  pickPoint?: (center: [number, number]) => void;
 };
-export function Compare({ locale, photo, frames, left, right, split, setSplit, safe, hold }: Props) {
+export function Compare({ locale, photo, frames, left, right, split, setSplit, safe, hold, pickPoint }: Props) {
   const t = i18n[locale],
     orig = frames.get('original')?.image;
   const [pressed, press] = useState(false),
@@ -34,6 +35,11 @@ export function Compare({ locale, photo, frames, left, right, split, setSplit, s
   const a = variantName(left, locale),
     b = variantName(right, locale);
   const only = hold || pressed;
+  const [point, setPoint] = useState<[number,number]>();
+  function coordinates(e: PointerEvent<HTMLDivElement>): [number,number] {
+    const box = e.currentTarget.getBoundingClientRect();
+    return [clamp((e.clientX-box.left)/box.width,0,1),clamp((e.clientY-box.top)/box.height,0,1)];
+  }
   function jump(e: PointerEvent<HTMLDivElement>) {
     const box = e.currentTarget.getBoundingClientRect();
     setSplit(clamp((e.clientX - box.left) / box.width, 0, 1));
@@ -53,9 +59,16 @@ export function Compare({ locale, photo, frames, left, right, split, setSplit, s
       <div className="lr-stage">
         <div
           className="lr-frame"
+          data-picking={pickPoint ? true : undefined}
+          onPointerLeave={() => setPoint(undefined)}
           style={{ width: 'min(100cqw, ' + ratio * 100 + 'cqh)', aspectRatio: ratio }}
           onPointerDown={(e) => {
-            if (!e.isPrimary) return;
+            if (!e.isPrimary || e.button !== 0) return;
+            if (pickPoint) {
+              pickPoint(coordinates(e));
+              setPoint(undefined);
+              return;
+            }
             e.currentTarget.querySelector<HTMLElement>('[role=slider]')?.focus({ preventScroll: true });
             e.currentTarget.setPointerCapture(e.pointerId);
             origin.current = [e.clientX, e.clientY, split];
@@ -67,6 +80,7 @@ export function Compare({ locale, photo, frames, left, right, split, setSplit, s
             jump(e);
           }}
           onPointerMove={(e) => {
+            if (pickPoint) return setPoint(coordinates(e));
             if (!e.currentTarget.hasPointerCapture(e.pointerId) || pressed) return;
             if (Math.hypot(e.clientX - origin.current[0], e.clientY - origin.current[1]) > 5)
               clearTimeout(timer.current);
@@ -80,6 +94,10 @@ export function Compare({ locale, photo, frames, left, right, split, setSplit, s
           <Picture image={before} style={{ clipPath: 'inset(0 ' + (1 - split) * 100 + '% 0 0)' }} />
           {only && <Picture image={orig} style={{ objectFit: 'contain' }} />}
           {safe && !only && <div className="lr-safe" />}
+          {pickPoint && <div className="lr-reticle" style={{
+            left: (point?.[0] ?? right?.recipe.effects.focus.center[0] ?? 0.5) * 100 + '%',
+            top: (point?.[1] ?? right?.recipe.effects.focus.center[1] ?? 0.5) * 100 + '%'
+          }} />}
           <span
             className="lr-badge"
             style={{
@@ -125,7 +143,7 @@ export function Compare({ locale, photo, frames, left, right, split, setSplit, s
       <div className="lr-captions">
         {([left, right] as const).map((v, i) => (
           <div key={i}>
-            <strong>{i ? b : a}</strong>
+            <strong data-tooltip={i ? b : a}>{i ? b : a}</strong>
             {v ? (
               <>
                 <p title={summary(v, locale)}>{summary(v, locale)}</p>
@@ -164,6 +182,7 @@ export function VariantMenu({
   y,
   locale,
   close,
+  rename,
   duplicate,
   remove,
   pending,
@@ -173,6 +192,7 @@ export function VariantMenu({
   y: number;
   locale: Locale;
   close: () => void;
+  rename: () => void;
   duplicate: () => void;
   remove: () => void;
 }) {
@@ -210,11 +230,16 @@ export function VariantMenu({
         if (e.key === 'Escape') close();
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault();
-          const [first, last] = Array.from(e.currentTarget.querySelectorAll('button'));
-          (e.target === first ? last : first).focus();
+          const items = Array.from(e.currentTarget.querySelectorAll('button'));
+          const index = items.indexOf(e.target as HTMLButtonElement);
+          const delta = e.key === 'ArrowDown' ? 1 : -1;
+          items[(index + delta + items.length) % items.length].focus();
         }
       }}
     >
+      <button role="menuitem" disabled={pending} onClick={rename}>
+        {t.rename}
+      </button>
       <button role="menuitem" disabled={pending} onClick={duplicate}>
         {t.duplicate}
       </button>
@@ -277,20 +302,20 @@ export function Grid({
       <div className="lr-zoom">
         {pages > 1 && (
           <>
-            <button disabled={!index} title={t.previous} onClick={() => setPage(index - 1)}>
+            <button disabled={!index} aria-label={t.previous} onClick={() => setPage(index - 1)}>
               <ChevronLeft />
             </button>
             {index + 1} / {pages}
-            <button disabled={index + 1 === pages} title={t.next} onClick={() => setPage(index + 1)}>
+            <button disabled={index + 1 === pages} aria-label={t.next} onClick={() => setPage(index + 1)}>
               <ChevronRight />
             </button>
           </>
         )}
-        <button aria-label={t.zoom + ' −'} onClick={() => change(view.z - 0.25)}>
+        <button aria-label={t.zoomOut} onClick={() => change(view.z - 0.25)}>
           <Minus />
         </button>
         <button onClick={() => change(1)}>{Math.round(view.z * 100)}%</button>
-        <button aria-label={t.zoom + ' +'} onClick={() => change(view.z + 0.25)}>
+        <button aria-label={t.zoomIn} onClick={() => change(view.z + 0.25)}>
           <Plus />
         </button>
       </div>
@@ -301,6 +326,7 @@ export function Grid({
           const ratio = frame ? frame.width / frame.height : 1;
           return (
             <button
+              data-tooltip={variantName(hold ? undefined : v, locale)}
               aria-pressed={activeId === v?.id}
               style={{
                 aspectRatio: ratio,

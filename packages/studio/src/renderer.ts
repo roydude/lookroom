@@ -1,3 +1,4 @@
+import type { SubjectMask } from '@lookroom/engine/browser';
 import type { StudioAdapter } from './adapter.js';
 import type { Variant } from '@lookroom/cli/contract';
 export const createRenderWorker = () =>
@@ -6,6 +7,7 @@ export interface Frame {
   image: ImageData;
   key: string;
   full: boolean;
+  maskVersion?: number;
 }
 export type Frames = Map<string, Frame>;
 // Keep a single in-flight job and replace the rest on each input event.
@@ -21,7 +23,8 @@ export function createStudioRenderer(
     luts = new Set<string>();
   let stopped = false,
     busy = true;
-  type Task = { variant: Variant; key: string; full: boolean };
+  let mask: SubjectMask | undefined, maskVersion = 0;
+  type Task = { variant: Variant; key: string; full: boolean; maskVersion: number };
   let queue: Task[] = [],
     current: Task | undefined;
   let settle: ReturnType<typeof setTimeout>;
@@ -30,7 +33,7 @@ export function createStudioRenderer(
     while ((current = queue.shift())) {
       const { variant, key, full } = current,
         old = frames.get(variant.id);
-      if (old?.key === key && (old.full || !full)) continue;
+      if (old?.key === key && old.maskVersion === current.maskVersion && (old.full || !full)) continue;
       busy = true;
       const recipe = variant.recipe,
         name = recipe.lut.src;
@@ -50,7 +53,7 @@ export function createStudioRenderer(
     if (image) {
       const name = current?.variant.recipe.lut.src;
       if (name && current?.variant.recipe.lut.intensity) luts.add(name);
-      frames.set(id, { image, key: current?.key ?? id, full: current?.full ?? true });
+      frames.set(id, { image, maskVersion: current?.maskVersion, key: current?.key ?? id, full: current?.full ?? true });
       paint(new Map(frames));
     } else fail(error);
     busy = false;
@@ -65,10 +68,18 @@ export function createStudioRenderer(
     })
     .catch(fail);
   return {
-    request(variants: Variant[], visible: string[]) {
+    request(variants: Variant[], visible: string[], subjectMask?: SubjectMask) {
+      // A cached mask can arrive after the first radial preview. Invalidate only
+      // subject frames and send a single copy for all subsequent slider changes.
+      if (mask !== subjectMask) {
+        mask = subjectMask;
+        maskVersion++;
+        worker.postMessage({subjectMask: mask});
+      }
       const tasks = variants.map((variant) => ({
         variant,
         key: JSON.stringify(variant.recipe),
+        maskVersion: variant.recipe.effects.focus.mode === 'subject' ? maskVersion : 0,
         full: false,
       }));
       const priority = tasks.filter((t) => visible.includes(t.variant.id));

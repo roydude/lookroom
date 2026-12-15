@@ -20,7 +20,8 @@ import type { StudioAdapter, Format } from './adapter.js';
 const defaults = createDefaultRecipe(),
   bounds = getCapabilities().parameters;
 type Edit = (recipe: Recipe) => void;
-type Props = {
+import { FocusControls, type FocusProps } from './Focus.js';
+type Props = FocusProps & {
   locale: Locale;
   photo: Photo;
   active?: Variant;
@@ -58,7 +59,7 @@ function Pad({ t, recipe, edit }: { t: Labels; recipe: Recipe; edit: Edit }) {
     <>
       <div className="lr-row">
         <b>{t.mood}</b>
-        <button title={t.reset} onClick={() => move(0, 0)}>
+        <button aria-label={t.resetMood} onClick={() => move(0, 0)}>
           <RotateCcw />
         </button>
       </div>
@@ -174,7 +175,8 @@ function CurveEditor({ t, points, change }: { t: Labels; points: Curve; change: 
   );
 }
 const colors = ['#db403d', '#f08c30', '#e4c733', '#4aa861', '#20bbba', '#387fdd', '#8754cd', '#ce4ea8'];
-function Pro({ recipe: r, edit, catalog, locale, upload }: Props & { upload: () => void }) {
+function Pro(props: Props & { upload: () => void }) {
+  const { recipe: r, edit, catalog, locale, upload } = props;
   const t = i18n[locale];
   const [channel, setChannel] = useState<(typeof channels)[number]>('orange'),
     [curve, setCurve] = useState<(typeof curves)[number]>('luma');
@@ -217,7 +219,7 @@ function Pro({ recipe: r, edit, catalog, locale, upload }: Props & { upload: () 
           {channels.map((k, i) => (
             <button
               key={k}
-              title={t[k]}
+              aria-label={t[k]}
               style={{ backgroundColor: colors[i] }}
               aria-pressed={channel === k}
               onClick={() => setChannel(k)}
@@ -234,7 +236,7 @@ function Pro({ recipe: r, edit, catalog, locale, upload }: Props & { upload: () 
               {t[k]}
             </button>
           ))}
-          <button title={t.reset} onClick={() => patch({ curves: { [curve]: defaults.curves[curve] } })}>
+          <button aria-label={t.reset} onClick={() => patch({ curves: { [curve]: defaults.curves[curve] } })}>
             <RotateCcw />
           </button>
         </div>
@@ -292,6 +294,10 @@ function Pro({ recipe: r, edit, catalog, locale, upload }: Props & { upload: () 
             </div>
           );
         })}
+      </details>
+      <details>
+        <summary>{t.focus}</summary>
+        <FocusControls {...props} pro />
       </details>
       <details>
         <summary>{t.detail}</summary>
@@ -447,6 +453,7 @@ export function Inspector(props: Props) {
               recipe={recipe}
               edit={edit}
             />
+            <FocusControls {...props} />
             <div className="lr-row lr-search">
               <b>{t.presets}</b>
               <label>
@@ -465,7 +472,7 @@ export function Inspector(props: Props) {
               <button
                 className="lr-preset"
                 key={c.id}
-                title={locale === 'en' ? c.summaryEn : c.summary}
+                data-tooltip={locale === 'en' ? c.summaryEn : c.summary}
                 onClick={() => add(c.recipe)}
               >
                 {localizedName(c, locale)}

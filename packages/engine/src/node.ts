@@ -12,7 +12,7 @@ import {
   type RecipePatch,
   type CubeLut,
 } from '@lookroom/core';
-import { renderRgba8, type PipelineOptions } from './pipeline.js';
+import { renderRgba8, type PipelineOptions, type SubjectMask } from './pipeline.js';
 
 // libheif returns untagged pixels. Reattach the original ICC profile in a
 // lossless PNG container so libvips can convert wide-gamut HEIC to sRGB.
@@ -69,7 +69,7 @@ async function protectInput(input: string, ...paths: string[]) {
   }
 }
 export async function renderImageFile(inputPath: string, recipe: Recipe, options: ExportOptions = {}) {
-  const { outPath, thumbnailPath, lut, ...overrides } = options;
+  const { outPath, thumbnailPath, lut, subjectMask, ...overrides } = options;
   const config = mergeRecipe(recipe, { export: overrides }).export;
   const { target, thumbnail, format } = config;
   const source = parse(inputPath),
@@ -80,7 +80,7 @@ export async function renderImageFile(inputPath: string, recipe: Recipe, options
     : undefined;
   await protectInput(inputPath, output, ...(thumb ? [thumb] : []));
   const input = await decodeImageFile(inputPath);
-  const pixels = renderRgba8(input.data, input.width, input.height, recipe, { lut });
+  const pixels = renderRgba8(input.data, input.width, input.height, recipe, { lut, subjectMask });
   const quality = target === 'naver-blog' ? clamp(config.quality, 88, 92) : config.quality;
   const encode = (image: sharp.Sharp) => {
     if (!config.stripGps && input.metadata?.exif) {
@@ -132,6 +132,8 @@ export interface SheetOptions {
   columns?: number;
   locale?: 'ko' | 'en';
   luts?: Record<string, CubeLut>;
+  subjectMask?: SubjectMask;
+  subjectMasks?: Record<string, SubjectMask>;
 }
 export async function renderCompareSheet(
   inputPath: string,
@@ -162,7 +164,11 @@ export async function renderCompareSheet(
   for (const [i, r] of [createDefaultRecipe(), ...variants].entries()) {
     const left = (i % columns) * w,
       top = Math.floor(i / columns) * (h + 88);
-    const p = renderRgba8(data, info.width, info.height, r, { lut: options.luts?.[r.lut.src ?? r.id] });
+    const ref = r.effects.focus?.maskRef;
+    const p = renderRgba8(data, info.width, info.height, r, {
+      lut: options.luts?.[r.lut.src ?? r.id],
+      subjectMask: (ref ? options.subjectMasks?.[ref] : undefined) ?? options.subjectMask,
+    });
     const photo = await raw(p)
       .resize(w - 8, h, { fit: 'contain', background: '#17191e' })
       .png()

@@ -76,3 +76,93 @@ it('applies all detail controls and preserves deterministic grain for a fixed se
     expect(Buffer.from(out.data).equals(Buffer.from(data))).toBe(false);
   }
 });
+
+function checkerboard(width: number, height: number) {
+  return Uint8Array.from({ length: width * height * 4 }, (_, i) => {
+    const p = i >> 2;
+    return i % 4 === 3 || ((p % width) + Math.floor(p / width)) % 2 ? 255 : 0;
+  });
+}
+
+it('keeps the radial core or tilt band sharp and inverts the exact region for focus-out', () => {
+  const size = 101,
+    data = checkerboard(size, size);
+  const run = (mode: 'subject' | 'radial' | 'tilt', invert = false, amount = 75) =>
+    renderRgba8(
+      data,
+      size,
+      size,
+      mergeRecipe(base, { effects: { focus: { mode, invert, amount, radius: 0.2 } } }),
+    ).data;
+  const radial = run('radial'),
+    tilt = run('tilt'),
+    inverse = run('radial', true);
+  const index = (x: number, y: number) => (y * size + x) * 4;
+  const center = index(50, 50),
+    left = index(0, 50),
+    top = index(50, 0);
+  expect(radial[center]).toBe(0);
+  expect(radial[left]).toBeGreaterThan(100);
+  expect(tilt[left]).toBe(0);
+  expect(tilt[top]).toBeGreaterThan(100);
+  expect(inverse[center]).toBeGreaterThan(100);
+  expect(inverse[left]).toBe(0);
+  expect(Buffer.from(run('subject')).equals(Buffer.from(radial))).toBe(true);
+  expect(Buffer.from(run('radial', false, 0)).equals(Buffer.from(data))).toBe(true);
+  const moved = renderRgba8(
+    data,
+    size,
+    size,
+    mergeRecipe(base, { effects: { focus: { mode: 'radial', amount: 75, center: [0, 0.5], radius: 0.2 } } }),
+  ).data;
+  expect(moved[left]).toBe(0);
+  expect(moved[center]).toBeGreaterThan(100);
+});
+
+it('excludes a one-pixel red subject before reducing the blur layer and preserves alpha', () => {
+  const width = 384,
+    height = 21,
+    data = checkerboard(width, height),
+    mask = new Uint8Array(width * height);
+  for (let p = 0; p < mask.length; p++) {
+    const inside = p % width === 191;
+    mask[p] = data[p * 4] = inside ? 255 : 0;
+    data[p * 4 + 1] = 0;
+    if (inside) data[p * 4 + 2] = 0;
+    data[p * 4 + 3] = p % 4 === 0 ? 60 : 255;
+  }
+  const rendered = renderRgba8(
+    data,
+    width,
+    height,
+    mergeRecipe(base, { effects: { focus: { mode: 'subject', amount: 100 } } }),
+    { subjectMask: { data: mask, width, height } },
+  ).data;
+  expect(
+    rendered.every((value, i) =>
+      i % 4 === 0 ? value === mask[i / 4] : i % 4 === 3 ? value === data[i] : true,
+    ),
+  ).toBe(true);
+  expect(rendered[190 * 4 + 2]).toBeGreaterThan(50);
+  expect(rendered[191 * 4 + 2]).toBe(0);
+});
+
+it('maps a smaller source mask through crop and straighten, including a feathered boundary', () => {
+  const width = 160,
+    height = 100,
+    data = checkerboard(width, height);
+  const subjectMask = { data: Uint8Array.of(0, 0, 255, 255), width: 4, height: 1 };
+  const focus = mergeRecipe(base, { effects: { focus: { mode: 'subject', amount: 100, feather: 100 } } });
+  const run = (r: typeof base) => renderRgba8(data, width, height, r, { subjectMask }).data;
+  const hard = run(mergeRecipe(focus, { effects: { focus: { feather: 0 } } })),
+    soft = run(focus);
+  expect(soft[86 * 4]).toBeGreaterThan(hard[86 * 4]);
+  expect(soft[86 * 4]).toBeLessThan(soft[4 * 4]);
+  const right = mergeRecipe(base, { geometry: { straighten: 8, crop: { x: 0.8, w: 0.2 } } });
+  const edited = mergeRecipe(right, { effects: focus.effects });
+  expect(Buffer.from(run(edited)).equals(Buffer.from(run(right)))).toBe(true);
+  const left = mergeRecipe(base, { geometry: { straighten: 8, crop: { x: 0, w: 0.2 } } });
+  expect(Buffer.from(run(mergeRecipe(left, { effects: focus.effects }))).equals(Buffer.from(run(left)))).toBe(
+    false,
+  );
+});

@@ -1,5 +1,7 @@
 import {
   commandHistory,
+  recipeForPhoto,
+  decodeSubjectMask,
   formatHistoryItem,
   commandResponse,
   planCommand,
@@ -58,7 +60,12 @@ async function sample(name: string) {
   return prepare(await result.blob());
 }
 function variant(photoId: string, recipe: Recipe, name = recipe.name): Variant {
-  return { photoId, id: uid(), name, recipe: validateRecipe(recipe) };
+  return {
+    photoId,
+    id: uid(),
+    name,
+    recipe: recipeForPhoto(validateRecipe(recipe), photoId),
+  };
 }
 function comparison(photoId: string, id: string | null): Selection {
   return {
@@ -140,10 +147,14 @@ export class BrowserStudioAdapter implements StudioAdapter {
   private async initialize() {
     const dictionary = shortcutDictionarySchema.safeParse(await this.store.read('shortcuts'));
     if (dictionary.success) this.dictionary = dictionary.data;
-    this.saved = (await this.store.read<Recipe[]>('myRecipes')) ?? [];
+    this.saved = ((await this.store.read<Recipe[]>('myRecipes')) ?? []).map(validateRecipe);
     const stored = await this.store.read<StudioState>('workspace');
     if (stored?.photos.length) {
-      this.state = { ...stored, historyCount: 0 };
+      const variants = stored.variants.map((v) => ({
+        ...v,
+        recipe: recipeForPhoto(v.recipe, v.photoId),
+      }));
+      this.state = { ...stored, variants, historyCount: 0 };
       return;
     }
     const assets = await Promise.all(samples.map((name) => this.loadSample(name)));
@@ -328,6 +339,12 @@ export class BrowserStudioAdapter implements StudioAdapter {
   async loadThumbnail(id: string) {
     return (await this.asset(id)).thumbnail;
   }
+  async loadSubjectMask(photoId: string) {
+    return (await this.store.read<Blob>('subject-mask:' + photoId)) ?? null;
+  }
+  async saveSubjectMask(photoId: string, maskPng: Blob) {
+    await this.store.write({ ['subject-mask:' + photoId]: maskPng });
+  }
   async loadLut(name: string) {
     const builtin = luts.find((l) => l.src === name || l.id === name || l.id + '.cube' === name);
     const value = builtin
@@ -392,7 +409,13 @@ export class BrowserStudioAdapter implements StudioAdapter {
     return this.commit({
       ...this.state,
       variants: this.state.variants.map((v) =>
-        v.id === id ? { ...v, name: input.name ?? v.name, recipe: mergeRecipe(v.recipe, input.recipe) } : v,
+        v.id === id
+          ? {
+              ...v,
+              name: input.name ?? v.name,
+              recipe: recipeForPhoto(mergeRecipe(v.recipe, input.recipe), v.photoId),
+            }
+          : v,
       ),
     });
   }
@@ -457,11 +480,12 @@ export class BrowserStudioAdapter implements StudioAdapter {
     const target = input.target ?? 'naver-blog',
       width = target === 'original' ? Infinity : target === 'instagram' ? 1080 : (input.width ?? 1200);
     for (const p of photos) {
-      const base = input.recipe ?? this.recipe(p);
+      const base = recipeForPhoto(input.recipe ?? this.recipe(p), p.id);
       const { recipe, delta } =
         input.syncExposure && ref?.analysis && p.analysis
           ? synced(base, ref.analysis, p.analysis)
           : { recipe: base, delta: undefined };
+      const mask = recipe.effects.focus.mode === 'subject' ? await this.loadSubjectMask(p.id) : null;
       const result = await renderPhoto(
         (await this.asset(p.id)).original,
         recipe,
@@ -469,6 +493,7 @@ export class BrowserStudioAdapter implements StudioAdapter {
         input.quality ?? 90,
         input.thumbnail ?? 'none',
         recipe.lut.src ? await this.loadLut(recipe.lut.src) : undefined,
+        mask ? await decodeSubjectMask(mask) : undefined,
       );
       const stem = p.name.replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N}_ -]/gu, '_') + '-lookroom';
       let key = stem,

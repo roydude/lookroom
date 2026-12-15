@@ -47,9 +47,9 @@ export function HistoryList({ items, locale }: { items: HistoryItem[]; locale: L
                 {actor}
               </span>
               {item.undone && <span className="lr-history-undone">{t.historyUndone}</span>}
-              {item.photoName && <small title={item.photoName}>{item.photoName}</small>}
+              {item.photoName && <small data-tooltip={item.photoName}>{item.photoName}</small>}
             </div>
-            <div className="lr-history-label" title={item.variantName}>
+            <div className="lr-history-label" data-tooltip={item.variantName}>
               {label}
             </div>
             {!!chips?.length && (
@@ -151,7 +151,7 @@ export function HistoryPopover({
       <button
         className="lr-history-trigger"
         ref={trigger}
-        title={t.history}
+        data-tooltip={t.appliedHistory}
         aria-label={t.history}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -181,7 +181,7 @@ export function HistoryPopover({
           <div className="lr-history-head">
             <strong>{t.appliedHistory}</strong>
             <button
-              title={t.undo}
+              data-tooltip={t.undo + ' (⌘Z)'}
               aria-label={t.undo}
               disabled={!items?.length}
               onClick={() => onHistory('undo')}
@@ -189,14 +189,14 @@ export function HistoryPopover({
               <Undo2 />
             </button>
             <button
-              title={t.redo}
+              data-tooltip={t.redo + ' (⇧⌘Z)'}
               aria-label={t.redo}
               disabled={!items?.length}
               onClick={() => onHistory('redo')}
             >
               <Redo2 />
             </button>
-            <button title={t.close} aria-label={t.close} onClick={close}>
+            <button aria-label={t.close} onClick={close}>
               <X />
             </button>
           </div>

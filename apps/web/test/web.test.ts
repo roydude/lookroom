@@ -1,6 +1,14 @@
 import { expect, it, vi, afterEach } from 'vitest';
 import { IDBFactory } from 'fake-indexeddb';
-import { analyzeRgbaBuffer, parseCubeLut, promotionCandidates, validateRecipe } from '@lookroom/core';
+import { BrowserStore } from '../src/storage';
+import {
+  createDefaultRecipe,
+  mergeRecipe,
+  analyzeRgbaBuffer,
+  parseCubeLut,
+  promotionCandidates,
+  validateRecipe,
+} from '@lookroom/core';
 import { presets, luts } from '@lookroom/registry';
 import { unzipSync } from 'fflate';
 import { BrowserStudioAdapter } from '../src/browserAdapter';
@@ -357,4 +365,139 @@ it('keeps UI-only actions out of the browser recipe stack and limits the timelin
   expect(items.at(-1)?.action).toBe('undo');
   expect(new Set(items.map((item) => item.id)).size).toBe(50);
   expect((await adapter.history('undo')).variants).toEqual(before.variants);
+});
+
+it('persists subject masks separately from edits, scopes them to each export and omits local IDs in shares', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const adapter = new BrowserStudioAdapter(sample);
+  const before = await adapter.loadState();
+  const png = new Blob(
+    [
+      Uint8Array.from(
+        atob(
+          'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAD0lEQVR4nGP4//8/AwMDAA74Av7Ji4P1AAAAAElFTkSuQmCC',
+        ),
+        (c) => c.charCodeAt(0),
+      ),
+    ],
+    { type: 'image/png' },
+  );
+  expect(await adapter.loadSubjectMask('cafe')).toBeNull();
+  await adapter.saveSubjectMask('cafe', png);
+  expect((await adapter.loadState()).revision).toBe(before.revision);
+  const reopened = new BrowserStudioAdapter(sample);
+  const cached = await reopened.loadSubjectMask('cafe');
+  expect(cached?.type).toBe('image/png');
+  expect(await cached?.arrayBuffer()).toEqual(await png.arrayBuffer());
+  expect(await reopened.loadSubjectMask('food')).toBeNull();
+  const { state, engine } = await reopened.runCommand({
+    prompt: '인물 모드 50',
+    locale: 'ko',
+  });
+  expect(engine).toBe('local');
+  const recipe = state.variants.find((v) => v.id === state.activeVariantId)!.recipe;
+  expect(recipe.effects.focus).toMatchObject({
+    mode: 'subject',
+    amount: 50,
+    maskRef: 'subject-cafe',
+  });
+  expect(decodeRecipe(encodeRecipe(recipe))?.effects.focus).toMatchObject({
+    mode: 'subject',
+    maskRef: null,
+  });
+  const synced = await reopened.syncTone(false);
+  expect(synced.variants.find((v) => v.photoId === 'food')?.recipe.effects.focus.maskRef).toBe(
+    'subject-food',
+  );
+  const render = vi.spyOn(images, 'renderPhoto').mockResolvedValue({
+    main: new Blob(),
+    thumb: undefined,
+    width: 2,
+    height: 1,
+  });
+  vi.spyOn(images, 'download').mockResolvedValue(undefined);
+  const bitmap = vi.fn(async () => ({ width: 2, height: 1, close: vi.fn() }));
+  vi.stubGlobal('createImageBitmap', bitmap);
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      getContext() {
+        return {
+          drawImage: vi.fn(),
+          getImageData: () => ({
+            data: Uint8ClampedArray.of(255, 255, 255, 255, 0, 0, 0, 255),
+          }),
+        };
+      }
+    },
+  );
+  await reopened.exportPhotos({ recipe, photoIds: ['cafe', 'food'] });
+  expect(bitmap).toHaveBeenCalledTimes(1);
+  expect(render.mock.calls[0][6]).toEqual({
+    width: 2,
+    height: 1,
+    data: Uint8Array.of(255, 0),
+  });
+  expect(render.mock.calls[1][1].effects.focus.maskRef).toBe('subject-food');
+  expect(render.mock.calls[1][6]).toBeUndefined();
+});
+
+it('renames without changing focus, undoes the rename and hydrates old IndexedDB recipes', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const store = new BrowserStore();
+  const adapter = new BrowserStudioAdapter(sample, store);
+  const state = await adapter.loadState();
+  const old = JSON.parse(JSON.stringify(state, (key, value) => (key === 'focus' ? undefined : value)));
+  await store.write({ workspace: old, myRecipes: [old.variants[0].recipe] });
+  const reopened = new BrowserStudioAdapter(sample);
+  expect((await reopened.loadState()).variants[0].recipe.effects.focus.mode).toBe('off');
+  expect(reopened.myRecipes[0].effects.focus.mode).toBe('off');
+  const id = state.activeVariantId!;
+  const focused = await reopened.updateVariant(id, {
+    recipe: { effects: { focus: { mode: 'tilt', amount: 75 } } },
+  });
+  const renamed = await reopened.updateVariant(id, {
+    name: 'New name',
+    recipe: {},
+  });
+  expect(renamed.variants[0]).toEqual({
+    ...focused.variants[0],
+    name: 'New name',
+  });
+  expect((await reopened.loadHistory())[0].labelEn).toBe('Renamed look');
+  expect((await reopened.history('undo')).variants).toEqual(focused.variants);
+  expect((await new BrowserStudioAdapter(sample).loadState()).variants).toEqual(focused.variants);
+});
+
+it('renders masked subject focus in the browser export worker while preserving foreground texture', async () => {
+  const postMessage = vi.fn();
+  vi.stubGlobal('self', { postMessage });
+  vi.stubGlobal(
+    'ImageData',
+    class {
+      constructor(
+        public data: Uint8ClampedArray,
+        public width: number,
+        public height: number,
+      ) {}
+    },
+  );
+  await import('../src/export.worker');
+  const width = 80,
+    height = 32;
+  const data = Uint8ClampedArray.from({ length: width * height * 4 }, (_, i) =>
+    i % 4 === 3 || i % 8 < 4 ? 255 : 0,
+  );
+  const recipe = mergeRecipe(createDefaultRecipe(), {
+    effects: { focus: { mode: 'subject', amount: 100 } },
+  });
+  const subjectMask = { width: 2, height: 1, data: Uint8Array.of(255, 0) };
+  self.onmessage!(
+    new MessageEvent('message', {
+      data: { pixels: { data, width, height }, recipe, subjectMask },
+    }),
+  );
+  const output = postMessage.mock.calls[0][0].image.data;
+  expect(output.slice(0, 40)).toEqual(data.slice(0, 40));
+  expect(output.slice(-40)).not.toEqual(data.slice(-40));
 });

@@ -1,10 +1,15 @@
-import { applyRecipeToImageData, downscaleImageData } from '@lookroom/engine/browser';
+import { applyRecipeToImageData, downscaleImageData, type SubjectMask } from '@lookroom/engine/browser';
 import { parseCubeLut, type CubeLut, type Recipe } from '@lookroom/core';
 const luts = new Map<string, CubeLut>();
 const images = new Map<number, ImageData>();
-type Job = { source: Blob | ImageData } | { recipe: Recipe; edge: number; cube?: string };
+let subjectMask: SubjectMask | undefined;
+type Job = { subjectMask: SubjectMask | undefined } | { source: Blob | ImageData } | { recipe: Recipe; edge: number; cube?: string };
 self.onmessage = async ({ data }: MessageEvent<Job>) => {
   try {
+    if ('subjectMask' in data) {
+      subjectMask = data.subjectMask;
+      return;
+    }
     if ('source' in data) {
       let image: ImageData;
       if (data.source instanceof ImageData) image = data.source;
@@ -24,7 +29,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
     const name = recipe.lut.src;
     if (name && cube) luts.set(name, parseCubeLut(cube));
     if (!images.has(edge)) images.set(edge, downscaleImageData(images.get(0)!, edge));
-    const image = applyRecipeToImageData(images.get(edge)!, recipe, name ? luts.get(name) : undefined);
+    const image = applyRecipeToImageData(images.get(edge)!, recipe, {lut:name ? luts.get(name) : undefined,subjectMask});
     self.postMessage({ image }, { transfer: [image.data.buffer] });
   } catch (error) {
     self.postMessage({ error: String(error) });

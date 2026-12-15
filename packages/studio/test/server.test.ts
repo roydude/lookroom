@@ -4,7 +4,7 @@ import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { chromium } from 'playwright-core';
+import { chromium, type Page } from 'playwright-core';
 import { createStudioServer, runCli } from '@lookroom/cli';
 import { decodeImageFile, renderRgba8 } from '@lookroom/engine';
 import { createLocalStudioAdapter } from '../src/adapter.js';
@@ -16,6 +16,17 @@ const chrome =
     '/usr/bin/chromium',
     chromium.executablePath(),
   ].find((p) => existsSync(p));
+function previewHash(page: Page) {
+  return page
+    .locator('.lr-frame canvas')
+    .first()
+    .evaluate(async (canvas: HTMLCanvasElement) => {
+      const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+      return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    });
+}
 it('serves the Vite SPA and renders the same proxy pixels in the worker', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'lookroom-studio-'));
   try {
@@ -45,15 +56,7 @@ it('serves the Vite SPA and renders the same proxy pixels in the worker', async 
             document.querySelector<HTMLCanvasElement>('.lr-strip button:nth-child(2) canvas')?.width === w,
           expected.width,
         );
-        const hash = await page
-          .locator('.lr-frame canvas')
-          .first()
-          .evaluate(async (canvas: HTMLCanvasElement) => {
-            const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
-            return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)))
-              .map((b) => b.toString(16).padStart(2, '0'))
-              .join('');
-          });
+        const hash = await previewHash(page);
         expect(hash).toBe(createHash('sha256').update(expected.data).digest('hex'));
         await page.locator('.lr-language').click();
         const amount = page.getByLabel('Amount', { exact: true });
@@ -223,7 +226,7 @@ it.skipIf(!chrome)(
           await page.locator('.lr-dark').waitFor({ state: 'hidden' });
           await run('영문');
           await toast.getByText('Re-run with AI').waitFor();
-          await page.getByRole('button', { name: 'Command', exact: true }).click();
+          await page.getByRole('button', { name: 'Chat with AI', exact: true }).click();
           await page.getByPlaceholder('What should we adjust?', { exact: false }).fill('Grid view');
           await page.getByText('Instant', { exact: true }).waitFor();
           expect(errors).toEqual([]);
@@ -377,6 +380,236 @@ it.skipIf(!chrome)(
           await page.mouse.click(12, 110);
           await dock.waitFor({ state: 'hidden' });
           expect(errors).toEqual([]);
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await server.close();
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+  30000,
+);
+
+it.skipIf(!chrome)(
+  'shows accessible tooltips and lets users rename and undo from the strip and grid',
+  async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'lookroom-names-'));
+    try {
+      await copyFile(
+        new URL('../../../docs/assets/before-after-ui-reference.jpg', import.meta.url),
+        join(cwd, 'sample.jpg'),
+      );
+      expect(await runCli(['init', '--cwd', cwd], { stdout: () => {}, stderr: console.error })).toBe(0);
+      const server = await createStudioServer({ cwd, port: 0, agentPath: '' });
+      try {
+        const adapter = createLocalStudioAdapter(server.url);
+        const state = await adapter.addVariant({ name: '아침' });
+        const browser = await chromium.launch({ executablePath: chrome });
+        try {
+          const page = await browser.newPage();
+          page.setDefaultTimeout(5000);
+          await page.goto(server.url);
+          for (const [rel, name, type] of [
+            ['icon', 'favicon.svg', 'image/svg+xml'],
+            ['icon', 'favicon.png', 'image/png'],
+            ['apple-touch-icon', 'apple-touch-icon.png', 'image/png'],
+          ]) {
+            const href = await page
+              .locator('link[rel="' + rel + '"][href$="' + name + '"]')
+              .getAttribute('href');
+            const response = await fetch(new URL(href!, server.url));
+            expect(response.ok).toBe(true);
+            expect(response.headers.get('content-type')).toContain(type);
+          }
+          const trigger = page.getByRole('button', { name: 'AI 채팅하기' });
+          await trigger.waitFor();
+          expect(await trigger.innerText()).toContain('⌘K');
+          const tip = page.getByRole('tooltip');
+          for (const [button, label] of [
+            ['사진 목록', '사진 목록'],
+            ['그리드', '그리드 비교 (G)'],
+            ['실행 취소', '실행 취소 (⌘Z)'],
+            ['기록', '적용된 기록'],
+            ['다크 모드', '다크 모드'],
+            ['내보내기', '내보내기'],
+          ]) {
+            const control = page.locator('header').getByRole('button', { name: button, exact: true });
+            expect(await control.getAttribute('title')).toBeNull();
+            await control.hover();
+            expect(await tip.textContent()).toBe(label);
+            expect(
+              await tip.evaluate((el) => {
+                const { x, y, right, bottom } = el.getBoundingClientRect();
+                return x >= 0 && y >= 0 && right <= innerWidth && bottom <= innerHeight;
+              }),
+            ).toBe(true);
+          }
+          await page.getByRole('button', { name: '다크 모드' }).click();
+          await page.getByRole('button', { name: '라이트 모드' }).hover();
+          expect(await tip.textContent()).toBe('라이트 모드');
+          await page.keyboard.press('Tab');
+          expect(await tip.textContent()).toBe('언어 전환 (한국어 / English)');
+          await page.keyboard.press('Escape');
+          expect(await tip.count()).toBe(0);
+          const tiles = page.locator('.lr-strip .lr-tile');
+          const tile = tiles.nth(1);
+          const input = page.getByRole('textbox', { name: '이름 바꾸기' });
+          const startRename = async () => {
+            await tile.click({ button: 'right' });
+            await page.getByRole('menuitem', { name: '이름 바꾸기' }).click();
+            expect(await input.inputValue()).toBe('아침');
+            expect(
+              await input.evaluate(
+                (el: HTMLInputElement) => el.selectionStart === 0 && el.selectionEnd === el.value.length,
+              ),
+            ).toBe(true);
+          };
+          await startRename();
+          await input.fill('취소');
+          await input.press('Escape');
+          await startRename();
+          await input.fill('취소');
+          await input.blur();
+          for (const ignored of ['  ', ' 아침 ']) {
+            await startRename();
+            await input.fill(ignored);
+            await input.press('Enter');
+          }
+          expect((await adapter.loadState()).historyCount).toBe(state.historyCount);
+          await startRename();
+          const longName = '이른 아침 창가에 비친 햇살과 그림자를 강조한 따뜻한 보정안';
+          await input.fill('  ' + longName + '  ');
+          await input.press('Enter');
+          await tile.getByText(longName, { exact: true }).waitFor();
+          expect(
+            await tile.locator('span').evaluate((el) => {
+              const style = getComputedStyle(el);
+              return (
+                style.whiteSpace === 'nowrap' &&
+                style.textOverflow === 'ellipsis' &&
+                el.scrollWidth > el.clientWidth
+              );
+            }),
+          ).toBe(true);
+          await tile.hover();
+          expect(await tip.textContent()).toBe(longName);
+          await page.keyboard.press('Control+z');
+          await tile.getByText('아침', { exact: true }).waitFor();
+          await page.keyboard.press('g');
+          const grid = page.locator('.lr-grid button').nth(1);
+          await grid.click({ button: 'right' });
+          await page.getByRole('menuitem', { name: '이름 바꾸기' }).click();
+          await input.fill('오후');
+          await input.press('Enter');
+          await grid.getByText('오후').waitFor();
+          await page.keyboard.press('Control+z');
+          await grid.getByText('아침').waitFor();
+          expect((await adapter.loadState()).variants[0].name).toBe('아침');
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await server.close();
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+  30000,
+);
+
+it.skipIf(!chrome)(
+  'places optical focus on the canvas, resets it in Pro and waits for consent before loading the subject pack',
+  async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'lookroom-focus-'));
+    try {
+      await copyFile(
+        new URL('../../../docs/assets/before-after-ui-reference.jpg', import.meta.url),
+        join(cwd, 'sample.jpg'),
+      );
+      expect(await runCli(['init', '--cwd', cwd], { stdout: () => {}, stderr: console.error })).toBe(0);
+      const server = await createStudioServer({ cwd, port: 0, agentPath: '' });
+      try {
+        const adapter = createLocalStudioAdapter(server.url);
+        const state = await adapter.addVariant({ name: '오후' });
+        const focus = async () => (await adapter.loadState()).variants[0].recipe.effects.focus;
+        const browser = await chromium.launch({ executablePath: chrome });
+        try {
+          const page = await browser.newPage();
+          page.setDefaultTimeout(6000);
+          const loads: string[] = [];
+          await page.route(/subject\.worker|transformers\.web|ort-wasm|huggingface\.co/, (route) => {
+            loads.push(route.request().url());
+            return route.abort();
+          });
+          await page.goto(server.url);
+          const controls = page.locator('.lr-focus:visible');
+          await controls.getByText('원형').click();
+          await controls.getByLabel('배경 흐리기').fill('62');
+          await controls.getByLabel('포커스 아웃(반전)').check();
+          await controls.getByText('초점 위치 지정').click();
+          await page.locator('.lr-reticle').waitFor();
+          const frame = page.locator('.lr-frame');
+          const box = (await frame.boundingBox())!;
+          await frame.click({ position: { x: box.width / 4, y: box.height * 0.7 } });
+          await page.locator('.lr-reticle').waitFor({ state: 'detached' });
+          await expect
+            .poll(focus)
+            .toMatchObject({
+              mode: 'radial',
+              amount: 62,
+              invert: true,
+              center: [expect.closeTo(0.25, 2), expect.closeTo(0.7, 2)],
+            });
+          await controls.getByText('틸트').click();
+          await page.getByRole('button', { name: '고급', exact: true }).click();
+          await page.locator('summary').filter({ hasText: '포커스' }).click();
+          await controls.getByLabel('경계 흐림').fill('50');
+          await controls.getByLabel('반경').fill('0.42');
+          await controls.getByText('중앙으로').click();
+          await expect
+            .poll(focus)
+            .toMatchObject({ mode: 'tilt', feather: 50, radius: 0.42, center: [0.5, 0.5] });
+          await controls.getByText('피사체', { exact: true }).click();
+          await controls.getByText('다운로드 후 적용').waitFor();
+          expect(loads).toEqual([]);
+          await page.locator('.lr-language').click();
+          await page.getByRole('button', { name: 'Chat with AI' }).waitFor();
+          await controls.getByText('Download & apply').click();
+          await controls
+            .locator('[data-status="error"]')
+            .getByText(/Radial or Tilt/)
+            .waitFor();
+          expect(loads[0]).toContain('subject.worker');
+
+          // A mask supplied after the fallback preview must invalidate the worker frame.
+          await expect.poll(focus).toMatchObject({ mode: 'subject' });
+          const encoded = await page.evaluate(() => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 2;
+            canvas.height = 1;
+            const ctx = canvas.getContext('2d')!;
+            ctx.fillRect(0, 0, 1, 1);
+            ctx.fillStyle = 'white';
+            ctx.fillRect(1, 0, 1, 1);
+            return canvas.toDataURL().split(',')[1];
+          });
+          await adapter.saveSubjectMask!(
+            state.activePhotoId!,
+            new Blob([Uint8Array.from(Buffer.from(encoded, 'base64'))], { type: 'image/png' }),
+          );
+          const raw = await decodeImageFile(join(cwd, 'sample.jpg'));
+          const recipe = (await adapter.loadState()).variants[0].recipe;
+          const expected = renderRgba8(raw.data, raw.width, raw.height, recipe, {
+            subjectMask: { width: 2, height: 1, data: Uint8Array.of(0, 255) },
+          });
+          const hash = createHash('sha256').update(expected.data).digest('hex');
+          await controls.getByRole('button', { name: 'Retry' }).click();
+          await expect.poll(() => previewHash(page), { timeout: 6000 }).toBe(hash);
+          expect(loads).toHaveLength(1);
         } finally {
           await browser.close();
         }

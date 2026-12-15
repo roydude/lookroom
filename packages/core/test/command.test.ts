@@ -256,3 +256,37 @@ describe('offline interpretation', () => {
     expect(run('필름 입자 추가')?.recipePatch).toEqual({ effects: { grain: { amount: 100 } } });
   });
 });
+
+it('limits instant focus to single intents and keeps the active focal region on inversion', () => {
+  for (const [phrases, focus] of [
+    [['배경 흐리기 40', '배경 흐리기', 'background blur 40'], { mode: 'radial', amount: 40, invert: false }],
+    [['포커스 45', 'focus 45'], { mode: 'radial', amount: 45, invert: false }],
+    [['인물 모드 50', 'portrait blur 50'], { mode: 'subject', amount: 50, maskRef: null }],
+    [
+      ['포커스 아웃 40', 'focus out 40', '포커스 반전', 'invert focus'],
+      { mode: 'radial', amount: 40, invert: true },
+    ],
+    [['포커스 끄기', '배경 흐리기 끄기', 'focus off'], { mode: 'off', amount: 0 }],
+  ] as const) {
+    for (const phrase of phrases)
+      expect(parse(phrase), phrase).toMatchObject({
+        matched: true,
+        kind: 'tweak',
+        recipePatch: { effects: { focus } },
+      });
+  }
+  const recipe = createDefaultRecipe();
+  Object.assign(recipe.effects.focus, { mode: 'tilt', amount: 62, invert: true });
+  expect(parseLocalCommand('invert focus', { locale: 'en', recipe })).toMatchObject({
+    recipePatch: { effects: { focus: { mode: 'tilt', amount: 62, invert: false } } },
+  });
+  for (const text of [
+    '배경 흐리기 말고 포커스 아웃 40',
+    "don't invert focus",
+    '배경 흐리기 40, 노출 +1',
+    'focus 40 and invert focus',
+    'focus 101',
+    '인물 모드 -5',
+  ])
+    expect(parse(text), text).toMatchObject({ matched: false });
+});

@@ -39,7 +39,17 @@ export function summarizeRecipeChips(
   const en = locale === 'en',
     i = en ? 1 : 0,
     items: { text: string; score: number }[] = [];
-  for (const { path, after } of diffRecipes(before, recipe)) {
+  const changes = diffRecipes(before, recipe);
+  if (changes.some(({ path }) => path.startsWith('effects.focus.'))) {
+    const { mode, amount, invert } = recipe.effects.focus;
+    if (mode !== 'off' && amount) {
+      const label = invert ? ['포커스 아웃', 'Focus-out'] : ['배경 흐리기', 'Background blur'];
+      items.push({ text: label[i] + ' ' + amount, score: amount });
+    } else if (before.effects.focus.mode !== 'off' && before.effects.focus.amount) {
+      items.push({ text: en ? 'Focus off' : '포커스 끄기', score: before.effects.focus.amount });
+    }
+  }
+  for (const { path, after } of changes) {
     const [group, k, part] = path.split('.');
     if (group === 'curves') {
       items.push({

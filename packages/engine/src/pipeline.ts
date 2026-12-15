@@ -10,14 +10,18 @@ import {
   linearToSrgb,
   curveFn,
 } from './math.js';
-import { geometry, type Frame } from './geometry.js';
+import { applyFocus, type SubjectMask } from './focus.js';
+import { geometryMap, geometry, type Frame } from './geometry.js';
 import { mask, local } from './local.js';
 import { selective } from './selective.js';
 export { srgbToLinear, linearToSrgb, spline } from './math.js';
 export type { Frame } from './geometry.js';
+export type { SubjectMask } from './focus.js';
 export interface PipelineOptions {
+  subjectMask?: SubjectMask;
   lut?: CubeLut;
 }
+export type ApplyOptions = PipelineOptions;
 function globalTone(a: Float32Array, r: Recipe) {
   if (!r.color.temperature && !r.color.tint) {
     if (!r.light.exposure) return;
@@ -128,7 +132,8 @@ function processLinear(
 ) {
   if (recipe.amount && recipe.lut.src && recipe.lut.intensity && !options.lut)
     throw new Error('Supply the parsed LUT for ' + recipe.lut.src);
-  const frame = geometry(linear, width, height, recipe.geometry);
+  const map = geometryMap(width, height, recipe.geometry);
+  const frame = geometry(linear, map);
   const a = frame.rgba,
     original = recipe.amount === 1 ? a : a.slice();
   if (recipe.amount) {
@@ -140,6 +145,7 @@ function processLinear(
     local(frame, recipe.detail.texture * 0.008, 2);
     selective(a, recipe, options.lut);
     local(frame, recipe.detail.sharpening * 0.01, 1);
+    applyFocus(frame, recipe.effects.focus, map, options.subjectMask);
   }
   return { frame, original };
 }

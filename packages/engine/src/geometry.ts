@@ -4,12 +4,7 @@ export interface Frame {
   width: number;
   height: number;
 }
-export function geometry(
-  rgba: Float32Array,
-  width: number,
-  height: number,
-  { straighten, crop }: Recipe['geometry'],
-): Frame {
+export function geometryMap(width: number, height: number, { straighten, crop }: Recipe['geometry']) {
   const angle = (straighten * Math.PI) / 180,
     c = Math.cos(angle),
     s = Math.sin(angle);
@@ -32,14 +27,31 @@ export function geometry(
   }
   const W = Math.max(1, Math.round(w)),
     H = Math.max(1, Math.round(h));
-  if (!angle && W === width && H === height && cx === 0 && cy === 0) return { rgba, width, height };
+  const identity = !angle && W === width && H === height && cx === 0 && cy === 0;
+  // Reuse the exact inverse mapping for masks at any resolution.
+  const u = (x: number) => ((x + 0.5 - W / 2) * w) / W + cx;
+  const v = (y: number) => ((y + 0.5 - H / 2) * h) / H + cy;
+  return {
+    W,
+    H,
+    width,
+    height,
+    identity,
+    sourceX: (x: number, y: number) =>
+      Math.max(0, Math.min(width - 1, c * u(x) + s * v(y) + (width - 1) / 2)),
+    sourceY: (x: number, y: number) =>
+      Math.max(0, Math.min(height - 1, -s * u(x) + c * v(y) + (height - 1) / 2)),
+  };
+}
+export type GeometryMap = ReturnType<typeof geometryMap>;
+export function geometry(rgba: Float32Array, map: GeometryMap): Frame {
+  const { W, H, width, height, identity, sourceX, sourceY } = map;
+  if (identity) return { rgba, width, height };
   const result = new Float32Array(W * H * 4);
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
-      const u = ((x + 0.5 - W / 2) * w) / W + cx,
-        v = ((y + 0.5 - H / 2) * h) / H + cy;
-      const px = Math.max(0, Math.min(width - 1, c * u + s * v + (width - 1) / 2));
-      const py = Math.max(0, Math.min(height - 1, -s * u + c * v + (height - 1) / 2));
+      const px = sourceX(x, y),
+        py = sourceY(x, y);
       const ix = px | 0,
         iy = py | 0,
         fx = px - ix,

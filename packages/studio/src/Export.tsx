@@ -78,7 +78,7 @@ export function ExportDialog({
     <dialog className="lr-dialog" aria-label={t.export} ref={dialog} onCancel={close}>
       <div className="lr-row">
         <strong>{t.export}</strong>
-        <button title={t.close} onClick={close}>
+        <button aria-label={t.close} onClick={close}>
           <X />
         </button>
       </div>

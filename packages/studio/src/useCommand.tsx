@@ -130,7 +130,7 @@ export function useCommand({ adapter, state, run, notify, locale, apply, openExp
         </span>
         {applied && <button onClick={() => execute(receipt.prompt, receipt)}>{t.revert}</button>}
         {local && <button onClick={() => execute(receipt.prompt, receipt, true)}>{t.retryAi}</button>}
-        <button title={t.close} onClick={() => setVisible(false)}>
+        <button aria-label={t.close} onClick={() => setVisible(false)}>
           <X />
         </button>
       </div>
