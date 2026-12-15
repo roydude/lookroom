@@ -980,7 +980,7 @@ it('keeps a failed visual command in place and creates just one new mood by defa
       });
       expect(response.state.variants).toHaveLength(1);
       const focus = response.state.variants[0].recipe.effects.focus;
-      expect(focus).toMatchObject({ mode: 'subject', center: [0.5, 0.5], amount: 55, bokeh: 35 });
+      expect(focus).toMatchObject({ mode: 'subject', center: [0.5, 0.5], amount: 32, bokeh: 25 });
       expect(focus.maskRef).toMatch((await hasNativeAppleVision()) ? /^vision-/ : /^depth-/);
     }
     expect((await run('성수동 브런치 4종 만들어줘')).state.variants).toHaveLength(5);

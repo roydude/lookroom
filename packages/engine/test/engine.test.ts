@@ -149,6 +149,107 @@ it('excludes a one-pixel red subject before reducing the blur layer and preserve
   expect(rendered[191 * 4 + 2]).toBe(0);
 });
 
+it('keeps bright anti-aliased portrait edges out of the dark background before reduction', () => {
+  const width = 640,
+    height = 32;
+  const mask = { width, height, data: new Uint8Array(width * height) };
+  const input = new Float32Array(width * height * 4);
+  for (let p = 0; p < mask.data.length; p++) {
+    const distance = Math.abs((p % width) - 320) - 80;
+    mask.data[p] =
+      distance < -1 ? 255 : distance === -1 ? 200 : distance === 0 ? 135 : distance === 1 ? 65 : 0;
+    input.fill(distance <= 0 ? 1 : 0.05, p * 4, p * 4 + 3);
+    input[p * 4 + 3] = 1;
+  }
+  const recipe = mergeRecipe(base, { effects: { focus: { mode: 'subject', amount: 60 } } });
+  const out = apply(input, width, height, recipe, { subjectMask: mask }).rgba;
+  expect(out[4 * 320]).toBe(1);
+  for (const side of [-1, 1]) {
+    for (let d = 2; d <= 8; d++) {
+      const i = 4 * (16 * width + 320 + side * (80 + d));
+      for (const v of out.subarray(i, i + 3)) {
+        expect(v).toBeGreaterThan(0.04);
+        expect(v).toBeLessThan(0.12);
+      }
+    }
+  }
+  // A gap made solely of ambiguous pixels has no clean samples to normalise.
+  mask.data.fill(255);
+  mask.data[320] = 150;
+  const gap = apply(input, width, height, recipe, { subjectMask: mask }).rgba;
+  expect(gap[4 * 320]).toBe(1);
+  expect(gap.every(Number.isFinite)).toBe(true);
+});
+
+it('grounds a standing subject but leaves the whole background soft when the frame cuts off the base', () => {
+  const width = 400,
+    height = 400;
+  const recipe = mergeRecipe(base, { effects: { focus: { mode: 'subject', amount: 60 } } });
+  const at = (x: number, y: number) => y * width + x;
+  const mask = { width, height, data: new Uint8Array(width * height) };
+  const data = checkerboard(width, height);
+  const run = (top: number, bottom: number) => {
+    for (let y = top; y < bottom; y++) mask.data.fill(255, at(160, y), at(240, y));
+    return {
+      map: focusBlurMap(width, height, recipe, mask),
+      image: renderRgba8(data, width, height, recipe, { subjectMask: mask }).data,
+    };
+  };
+  const standing = run(140, 320);
+  const upper = at(244, 100),
+    beside = at(244, 318),
+    below = at(200, 322);
+  expect(standing.map[at(200, 318)]).toBe(0);
+  expect(standing.map[upper]).toBe(1);
+  expect(standing.map[at(390, 318)]).toBe(1);
+  for (const p of [beside, below]) {
+    expect(standing.map[p]).toBeGreaterThanOrEqual(0.12);
+    expect(standing.map[p]).toBeLessThan(0.15);
+    expect(standing.image[4 * p]).toBeLessThan(standing.image[4 * upper] * 0.8);
+  }
+  expect(standing.map[at(244, 270)]).toBeGreaterThan(standing.map[beside]);
+  expect(standing.map[at(244, 270)]).toBeLessThan(standing.map[upper]);
+  expect(standing.map[at(200, 370)]).toBeGreaterThan(standing.map[below]);
+  const cropped = mergeRecipe(recipe, { geometry: { crop: { h: 0.8 } } });
+  expect(focusBlurMap(width, height, cropped, mask)[beside]).toBe(1);
+  const close = run(80, 396);
+  expect(close.map[beside]).toBe(1);
+  expect(close.image[4 * beside]).toBeGreaterThan(standing.image[4 * beside]);
+  expect(close.map[at(244, 394)]).toBe(1);
+});
+
+it('grows a point highlight from a gentle portrait blur to a wide optical disc', () => {
+  const width = 600,
+    height = 81;
+  const input = Float32Array.from({ length: width * height * 4 }, (_, i) => (i % 4 === 3 ? 1 : 0));
+  const point = 4 * (40 * width + 300);
+  input.fill(1, point, point + 3);
+  const subjectMask = { width, height, data: new Uint8Array(width * height) };
+  const radius = (amount: number) => {
+    const recipe = mergeRecipe(base, { effects: { focus: { mode: 'subject', amount, bokeh: 0 } } });
+    const out = apply(input, width, height, recipe, { subjectMask }).rgba;
+    // The mean squared distance in a uniform disc is radius² / 2.
+    let energy = 0,
+      moment = 0;
+    for (let p = 0; p < width * height; p++) {
+      const value = srgbToLinear(out[p * 4]);
+      energy += value;
+      moment += value * (((p % width) - 300) ** 2 + (Math.floor(p / width) - 40) ** 2);
+    }
+    return Math.sqrt((2 * moment) / energy);
+  };
+  const gentle = radius(30),
+    portrait = radius(50),
+    strong = radius(100);
+  expect(gentle).toBeGreaterThan(3);
+  expect(gentle).toBeLessThan(5);
+  expect(portrait).toBeGreaterThan(gentle);
+  expect(portrait).toBeLessThan(9);
+  expect(strong).toBeGreaterThan(portrait);
+  expect(strong).toBeGreaterThan(20);
+  expect(strong).toBeLessThan(24);
+});
+
 it('maps a smaller source mask through crop and straighten, including a feathered boundary', () => {
   const width = 160,
     height = 100,
@@ -202,6 +303,25 @@ it('racks focus between planes, suppresses near/far bleed, and accepts an explic
   expect(middle[4 * 240]).toBe(0);
   expect(middle[4 * 240 + 2]).toBeGreaterThan(100);
   expect(Buffer.from(run(0.75, null, 'subject')).equals(Buffer.from(far))).toBe(true);
+});
+
+it('excludes a bright depth transition from a gently blurred background', () => {
+  const width = 480,
+    height = 24;
+  const data = new Uint8Array(width * height);
+  const input = new Float32Array(data.length * 4);
+  for (let p = 0; p < data.length; p++) {
+    const x = p % width;
+    // A mixed edge at CoC 0.30 sits next to a background at CoC 0.45.
+    data[p] = x < 239 ? 255 : x === 239 ? 228 : 215;
+    input.fill(x <= 239 ? 1 : 0.05, 4 * p, 4 * p + 3);
+    input[4 * p + 3] = 1;
+  }
+  const recipe = mergeRecipe(base, {
+    effects: { focus: { mode: 'depth', focusDepth: 1, focalRange: 0, amount: 80 } },
+  });
+  const out = apply(input, width, height, recipe, { subjectMask: { width, height, data } }).rgba;
+  expect(out[4 * (12 * width + 240)]).toBeCloseTo(0.05, 5);
 });
 
 it('uses the 5×5 source neighborhood and the exact cropped field for the overlay', () => {
@@ -267,6 +387,7 @@ it('widens the optical disc with distance and leaves the selected range sharp', 
   expect(image[at(1)]).toBe(1);
   expect(blur[at(2) / 4]).toBeLessThan(blur[at(3) / 4]);
   expect(blur[at(3) / 4]).toBeLessThan(blur[at(4) / 4]);
+  expect(image[at(2)]).toBeLessThan(image[at(1)]);
   expect(image[at(2)]).toBeGreaterThan(image[at(3)]);
   expect(image[at(3)]).toBeGreaterThan(image[at(4)]);
   expect(image[at(2, 16)]).toBe(0);
@@ -289,9 +410,9 @@ it('forms a circular disc and intensifies bright points in linear light without 
     ).rgba;
   const plain = run(0),
     boost = run(100);
-  expect(plain[pixel(10, 0)]).toBeGreaterThan(0.005);
-  expect(plain[pixel(0, 10)]).toBe(plain[pixel(10, 0)]);
-  expect(plain[pixel(10, 10)]).toBeLessThan(plain[pixel(10, 0)] * 0.25);
+  expect(plain[pixel(8, 0)]).toBeGreaterThan(0.005);
+  expect(plain[pixel(0, 8)]).toBe(plain[pixel(8, 0)]);
+  expect(plain[pixel(8, 8)]).toBeLessThan(plain[pixel(8, 0)] * 0.25);
   expect(boost[pixel(7, 0)]).toBeGreaterThan(plain[pixel(7, 0)]);
   data.fill(0.93);
   expect(run(100).every((x) => Math.abs(x - 0.93) < 1e-5)).toBe(true);

@@ -328,13 +328,13 @@ function singlePatch(text: string, recipe?: Recipe): RecipePatch | undefined {
   const current = recipe?.effects.focus;
   const mode = current && current.mode !== 'off' ? current.mode : 'radial';
   if (['포커스 반전', 'invert focus'].includes(text))
-    return { effects: { focus: { mode, amount: current?.amount || 40, invert: !current?.invert } } };
+    return { effects: { focus: { mode, amount: current?.amount || 32, invert: !current?.invert } } };
   const focus =
     /^(배경 흐리기|background blur|포커스|focus|인물 모드|인물 포커스|피사체 포커스|깊이 흐리기|depth blur|portrait blur|portrait focus|subject focus|포커스 아웃|focus out|focus-out)(?: (\d{1,3})%?)?$/.exec(
       text,
     );
   if (focus) {
-    const amount = Number(focus[2] ?? 40);
+    const amount = Number(focus[2] ?? 32);
     if (amount > 100) return;
     const invert = ['포커스 아웃', 'focus out', 'focus-out'].includes(focus[1]);
     const depth = ['깊이 흐리기', 'depth blur'].includes(focus[1]);

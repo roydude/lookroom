@@ -723,7 +723,8 @@ it('keeps natural focus edits on the active Web look, including offline BYOK fal
   expect(focused.state.variants[0].recipe.effects.focus).toMatchObject({
     mode: 'subject',
     center: [0.5, 0.5],
-    amount: 55,
+    amount: 32,
+    bokeh: 25,
     maskRef: 'depth-cafe',
   });
   adapter.commandSettings = { model: 'gpt-4o-mini', key: 'test' };

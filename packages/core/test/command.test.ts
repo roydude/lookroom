@@ -261,7 +261,8 @@ describe('offline interpretation', () => {
 
 it('limits instant focus to single intents and keeps the active focal region on inversion', () => {
   for (const [phrases, focus] of [
-    [['배경 흐리기 40', '배경 흐리기', 'background blur 40'], { mode: 'radial', amount: 40, invert: false }],
+    [['배경 흐리기', 'background blur'], { mode: 'radial', amount: 32, invert: false }],
+    [['배경 흐리기 40', 'background blur 40'], { mode: 'radial', amount: 40, invert: false }],
     [['포커스 45', 'focus 45'], { mode: 'radial', amount: 45, invert: false }],
     [['깊이 흐리기 50', 'depth blur 50'], { mode: 'depth', amount: 50, maskRef: null }],
     [['인물 포커스 55', 'portrait focus 55'], { mode: 'subject', amount: 55 }],
@@ -269,10 +270,8 @@ it('limits instant focus to single intents and keeps the active focal region on 
       ['인물 모드 50', 'portrait blur 50', '피사체 포커스 50', 'subject focus 50'],
       { mode: 'subject', amount: 50, maskRef: null },
     ],
-    [
-      ['포커스 아웃 40', 'focus out 40', '포커스 반전', 'invert focus'],
-      { mode: 'radial', amount: 40, invert: true },
-    ],
+    [['포커스 아웃 40', 'focus out 40'], { mode: 'radial', amount: 40, invert: true }],
+    [['포커스 반전', 'invert focus'], { mode: 'radial', amount: 32, invert: true }],
     [['포커스 끄기', '배경 흐리기 끄기', 'focus off'], { mode: 'off', amount: 0 }],
   ] as const) {
     for (const phrase of phrases)
@@ -352,8 +351,8 @@ describe('natural focus requests and explicit look counts', () => {
       mode: 'subject',
       center: [0.5, 0.5],
       kind: 'person',
-      amount: 55,
-      bokeh: 35,
+      amount: 32,
+      bokeh: 25,
       invert: false,
     });
     expect(result.createVariants).toBeUndefined();
@@ -363,16 +362,16 @@ describe('natural focus requests and explicit look counts', () => {
   });
   it('recognizes Korean and English directions, object kinds and optical modes', () => {
     for (const [prompt, mode, center, kind, amount, invert] of [
-      ['왼쪽 사람만 선명하게 배경 흐려줘', 'subject', [0.28, 0.5], 'person', 55, false],
+      ['왼쪽 사람만 선명하게 배경 흐려줘', 'subject', [0.28, 0.5], 'person', 32, false],
       ['오른쪽 남자친구에게 초점을 맞춰줘 64%', 'subject', [0.72, 0.5], 'person', 64, false],
       ['상단 음식에 깊이 흐리기 28', 'depth', [0.5, 0.3], 'auto', 28, false],
       ['아래쪽 접시만 원형 포커스 아웃 40', 'radial', [0.5, 0.7], 'auto', 40, true],
-      ['중간 얼굴 인물 모드로 해줘', 'subject', [0.5, 0.5], 'person', 55, false],
-      ['focus on my girlfriend on the left', 'subject', [0.28, 0.5], 'person', 55, false],
+      ['중간 얼굴 인물 모드로 해줘', 'subject', [0.5, 0.5], 'person', 32, false],
+      ['focus on my girlfriend on the left', 'subject', [0.28, 0.5], 'person', 32, false],
       ['invert tilt blur on top right 72', 'tilt', [0.72, 0.3], 'auto', 72, true],
-      ['lens bokeh at the bottom', 'depth', [0.5, 0.7], 'auto', 55, false],
-      ['portrait mode for the people in the middle', 'subject', [0.5, 0.5], 'person', 55, false],
-      ['분위기 있게 배경을 흐리게 해줘', 'subject', [0.5, 0.5], 'auto', 55, false],
+      ['lens bokeh at the bottom', 'depth', [0.5, 0.7], 'auto', 32, false],
+      ['portrait mode for the people in the middle', 'subject', [0.5, 0.5], 'person', 32, false],
+      ['분위기 있게 배경을 흐리게 해줘', 'subject', [0.5, 0.5], 'auto', 32, false],
       ['apply a little blur at 0%', 'subject', [0.5, 0.5], 'auto', 0, false],
       ['turn up bokeh to 123%', 'subject', [0.5, 0.5], 'auto', 100, false],
     ] as const) {
