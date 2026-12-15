@@ -169,11 +169,28 @@ export async function renderCompareSheet(
       .toBuffer();
     const title = locale === 'en' ? (i ? (r.nameEn ?? r.name) : 'Original') : r.name;
     const chips = summarizeRecipeChips(r, locale).slice(0, 4);
-    const label = (text: string, y: number, size: number, bold: boolean) => {
-      const len = Array.from(text).reduce((sum, c) => sum + (c.charCodeAt(0) > 127 ? 1 : 0.61), 0);
-      return `<text x="14" y="${y}" font-size="${Math.min(size, (w - 28) / Math.max(1, len))}" font-weight="${bold ? 700 : 400}" fill="${bold ? '#ffffff' : '#c6cedf'}">${escapeXml(text)}</text>`;
-    };
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="88" font-family="Apple SD Gothic Neo, Noto Sans CJK KR, sans-serif">${label(title, 32, 22, true)}${label(chips.join(' · '), 62, 16, false)}</svg>`;
+    const textWidth = (text: string, size: number) =>
+      Array.from(text).reduce((sum, c) => sum + (c.charCodeAt(0) > 127 ? 0.98 : 0.58), 0) * size;
+    const titleSize = Math.min(22, (w - 28) / Math.max(1, textWidth(title, 1)));
+    const titleSvg = `<text x="14" y="32" font-size="${titleSize}" font-weight="700" fill="#ffffff">${escapeXml(title)}</text>`;
+    const chipSize = 13;
+    let cx = 14;
+    const chipSvg = chips
+      .map((chip) => {
+        const m = chip.match(/^(.+?)\s+([+-]?\d+(?:\.\d+)?%?)$/);
+        const padX = 8,
+          gap = 6;
+        const inner = m
+          ? `<tspan fill="#a8b3c7" font-weight="400">${escapeXml(m[1])}</tspan><tspan dx="4" fill="#f3f6fc" font-weight="700">${escapeXml(m[2])}</tspan>`
+          : `<tspan fill="#d9e0ef" font-weight="500">${escapeXml(chip)}</tspan>`;
+        const cw = Math.ceil(textWidth(chip, chipSize) + padX * 2 + (m ? 4 : 0));
+        if (cx + cw > w - 12) return '';
+        const x = cx;
+        cx += cw + gap;
+        return `<rect x="${x}" y="44" width="${cw}" height="24" rx="6" fill="#252932" stroke="#353b48" stroke-width="1"/><text x="${x + padX}" y="60" font-size="${chipSize}">${inner}</text>`;
+      })
+      .join('');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="88" font-family="Apple SD Gothic Neo, Noto Sans CJK KR, sans-serif">${titleSvg}${chipSvg}</svg>`;
     layers.push({ input: photo, left: left + 4, top }, { input: Buffer.from(svg), left, top: top + h });
   }
   const result = await sharp({ create: { width, height, channels: 3, background: '#17191e' } })

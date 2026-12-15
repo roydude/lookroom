@@ -102,7 +102,7 @@ export const presets = [
   ),
   preset(
     'travel-fuji-fresh',
-    '청량한 일본·후지 감성',
+    '청량한 일본 후지 감성',
     'Fresh Fuji Travel',
     'travel',
     '초록을 차분하게 누르고 하늘에 맑은 청록을 더해요.',
@@ -120,7 +120,7 @@ export const presets = [
   ),
   preset(
     'food-korean-vivid',
-    '한식·붉은 요리 선명 톤',
+    '한식 붉은 요리 선명 톤',
     'Vivid Korean Cuisine',
     'food',
     '붉은 양념과 고명 색을 살리고 재료의 질감을 또렷하게 해요.',

@@ -3,7 +3,7 @@ import { ChevronsLeftRight, Minus, Plus, ChevronLeft, ChevronRight } from 'lucid
 import { clamp, summarizeRecipeChips } from '@lookroom/core';
 import type { Variant, Photo } from '@lookroom/cli/contract';
 import type { Frames } from './renderer.js';
-import { diagnosis, i18n, summary, variantName, type Locale } from './i18n.js';
+import { diagnosis, diagnosisItems, i18n, summary, variantName, type Locale } from './i18n.js';
 import { splitKey } from './controls.js';
 export function Picture({ image, style }: { image?: ImageData; style?: CSSProperties }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -46,7 +46,8 @@ export function Compare({ locale, photo, frames, left, right, split, setSplit, s
   if (!orig || !after) return <div className="lr-loading">{photo.error ? t.badImage : t.loading}</div>;
   const ratio = after.width / after.height,
     pct = Math.round((1 - split) * 100);
-  const info = diagnosis(photo.analysis, locale);
+  const info = diagnosis(photo.analysis, locale),
+    diagItems = diagnosisItems(photo.analysis, locale);
   return (
     <div className="lr-comparison" style={{ '--lr-aspect': ratio } as CSSProperties}>
       <div className="lr-stage">
@@ -125,14 +126,31 @@ export function Compare({ locale, photo, frames, left, right, split, setSplit, s
         {([left, right] as const).map((v, i) => (
           <div key={i}>
             <strong>{i ? b : a}</strong>
-            <p title={v ? summary(v, locale) : info}>{v ? summary(v, locale) : info}</p>
-            {v && (
-              <div className="lr-chips">
-                {summarizeRecipeChips(v.recipe, locale)
-                  .slice(0, 3)
-                  .map((chip) => (
-                    <span key={chip}>{chip}</span>
-                  ))}
+            {v ? (
+              <>
+                <p title={summary(v, locale)}>{summary(v, locale)}</p>
+                <div className="lr-chips">
+                  {summarizeRecipeChips(v.recipe, locale)
+                    .slice(0, 3)
+                    .map((chip) => (
+                      <span key={chip}>{chip}</span>
+                    ))}
+                </div>
+              </>
+            ) : (
+              <div className="lr-diag lr-diag-caption" title={info}>
+                {diagItems.map((item) => (
+                  <span key={item.label} className={'lr-diag-' + item.kind}>
+                    {item.value ? (
+                      <>
+                        <span className="lr-diag-label">{item.label}</span>
+                        <span className="lr-diag-value">{item.value}</span>
+                      </>
+                    ) : (
+                      item.label
+                    )}
+                  </span>
+                ))}
               </div>
             )}
           </div>

@@ -45,8 +45,8 @@ const en = {
   single: 'Agent added a new variant',
   updated: 'Workspace updated',
   copied: 'Recipe copied',
-  analysis: 'AI diagnosis',
-  clip: 'Clipping',
+  analysis: 'Photo check',
+  clip: 'Light loss',
   balanced: 'Balanced light',
   dark: 'Deep shadows',
   bright: 'Bright light',
@@ -86,7 +86,7 @@ const en = {
   tint: 'Tint',
   vibrance: 'Vibrance',
   saturation: 'Saturation',
-  hsl: '8-channel HSL',
+  hsl: 'Color mixer',
   red: 'Red',
   orange: 'Orange',
   yellow: 'Yellow',
@@ -114,10 +114,10 @@ const en = {
   vignette: 'Vignette',
   midpoint: 'Midpoint',
   feather: 'Feather',
-  lut: '3D LUT',
+  lut: '필터 파일 (LUT)',
   upload: 'Load .cube',
   intensity: 'Intensity',
-  geometry: 'Geometry & crop',
+  geometry: 'Straighten & crop',
   straighten: 'Straighten',
   free: 'Free',
   copy: 'Copy JSON',
@@ -183,8 +183,8 @@ const ko: typeof en = {
   single: '에이전트가 새 보정안을 추가했어요',
   updated: '작업 내용이 바뀌었어요',
   copied: '레시피를 복사했어요',
-  analysis: 'AI 진단',
-  clip: '클리핑',
+  analysis: '사진 진단',
+  clip: '빛 손실',
   balanced: '균형 잡힌 밝기',
   dark: '어두운 그림자',
   bright: '밝은 조명',
@@ -224,7 +224,7 @@ const ko: typeof en = {
   tint: '색조',
   vibrance: '생동감',
   saturation: '채도',
-  hsl: 'HSL 8채널',
+  hsl: '색상별 조절',
   red: '빨강',
   orange: '주황',
   yellow: '노랑',
@@ -236,11 +236,11 @@ const ko: typeof en = {
   h: '색상',
   s: '채도',
   l: '밝기',
-  curves: '톤 커브',
+  curves: '밝기 곡선',
   luma: '밝기',
   point: '조절점',
   curveHelp: '선을 눌러 점을 추가하고 끌어서 조절해요. 두 번 누르면 지우거나 초기화해요.',
-  grading: '컬러 그레이딩',
+  grading: '영역별 색감',
   midtones: '중간톤',
   detail: '디테일과 효과',
   texture: '질감',
@@ -252,10 +252,10 @@ const ko: typeof en = {
   vignette: '비네팅',
   midpoint: '중간점',
   feather: '경계 흐림',
-  lut: '3D LUT',
+  lut: '필터 파일 (LUT)',
   upload: '.cube 불러오기',
   intensity: '강도',
-  geometry: '기하와 크롭',
+  geometry: '수평과 자르기',
   straighten: '수평',
   free: '원본',
   copy: 'JSON 복사',
@@ -293,9 +293,10 @@ export function summary(v: Variant | undefined, locale: Locale) {
     ? (locale === 'en' && v.recipe.summaryEn) || v.recipe.summary || i18n[locale].manual
     : i18n[locale].choose;
 }
-export function diagnosis(a: Analysis | undefined, locale: Locale) {
+export type DiagnosisItem = { label: string; value?: string; kind: 'tone' | 'cast' | 'metric' };
+export function diagnosisItems(a: Analysis | undefined, locale: Locale): DiagnosisItem[] {
   const t = i18n[locale];
-  if (!a) return '';
+  if (!a) return [];
   const c = a.colorCast;
   const cast =
     c.yellow > 10
@@ -307,11 +308,22 @@ export function diagnosis(a: Analysis | undefined, locale: Locale) {
           : c.magenta > 12
             ? t.pinkCast
             : '';
-  return [
-    a.meanLuminance < 0.35 ? t.dark : a.meanLuminance > 0.72 ? t.bright : t.balanced,
-    cast,
-    t.clip + ' ' + (a.clipping.shadows + a.clipping.highlights).toFixed(1) + '%',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const items: DiagnosisItem[] = [
+    {
+      label: a.meanLuminance < 0.35 ? t.dark : a.meanLuminance > 0.72 ? t.bright : t.balanced,
+      kind: 'tone',
+    },
+  ];
+  if (cast) items.push({ label: cast, kind: 'cast' });
+  items.push({
+    label: t.clip,
+    value: (a.clipping.shadows + a.clipping.highlights).toFixed(1) + '%',
+    kind: 'metric',
+  });
+  return items;
+}
+export function diagnosis(a: Analysis | undefined, locale: Locale) {
+  return diagnosisItems(a, locale)
+    .map((item) => (item.value ? item.label + ' ' + item.value : item.label))
+    .join(', ');
 }

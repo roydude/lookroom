@@ -49,6 +49,21 @@
   color: var(--muted);
   font-size: 12px;
 }
+.lr .web-drawer summary.web-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.lr .web-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--shade);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+}
 .lr .web-drawer button.lr-primary {
   padding: 10px;
 }

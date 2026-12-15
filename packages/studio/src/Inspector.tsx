@@ -13,7 +13,7 @@ import {
   type RecipePatch,
 } from '@lookroom/core';
 import type { CatalogEntry, Variant, Photo } from '@lookroom/cli/contract';
-import { i18n, localizedName, diagnosis, summary, type Locale, type Labels } from './i18n.js';
+import { i18n, localizedName, diagnosisItems, summary, type Locale, type Labels } from './i18n.js';
 import { mood, actions, nudge } from './controls.js';
 import { Slider } from './Slider.js';
 import type { StudioAdapter, Format } from './adapter.js';
@@ -392,6 +392,7 @@ export function Inspector(props: Props) {
     input.current!.click();
   }
   const detail = photo.analysis?.diagnosis.map((d) => d[locale]).join(' ');
+  const diagItems = diagnosisItems(photo.analysis, locale);
   return (
     <aside className="lr-inspector">
       <div className="lr-fixed">
@@ -399,7 +400,22 @@ export function Inspector(props: Props) {
           <ScanLine />
           {t.analysis}
         </b>
-        <p title={detail}>{diagnosis(photo.analysis, locale)}</p>
+        {diagItems.length > 0 && (
+          <div className="lr-diag" title={detail}>
+            {diagItems.map((item) => (
+              <span key={item.label} className={'lr-diag-' + item.kind}>
+                {item.value ? (
+                  <>
+                    <span className="lr-diag-label">{item.label}</span>
+                    <span className="lr-diag-value">{item.value}</span>
+                  </>
+                ) : (
+                  item.label
+                )}
+              </span>
+            ))}
+          </div>
+        )}
         <p title={summary(active, locale)}>{summary(active, locale)}</p>
         <Slider
           label={t.amount}

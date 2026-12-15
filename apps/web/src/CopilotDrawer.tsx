@@ -226,8 +226,9 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
                     ))}
                   </div>
                   <details>
-                    <summary>
-                      {t.settings} · {model === 'local' ? t.local : model}
+                    <summary className="web-summary">
+                      <span>{t.settings}</span>
+                      <span className="web-status">{model === 'local' ? t.local : model}</span>
                     </summary>
                     <select
                       aria-label={t.settings}
@@ -239,10 +240,10 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
                           {m === 'local'
                             ? t.local
                             : m.startsWith('gpt')
-                              ? 'OpenAI · ' + m
+                              ? 'OpenAI / ' + m
                               : m.startsWith('claude')
-                                ? 'Anthropic · ' + m
-                                : 'Gemini · ' + m}
+                                ? 'Anthropic / ' + m
+                                : 'Gemini / ' + m}
                         </option>
                       ))}
                     </select>
@@ -318,7 +319,7 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
                       onClick={() =>
                         run(
                           () => adapter.removeMyRecipe(r.id),
-                          () => notify(t.remove + ' · ' + r.name),
+                          () => notify(locale === 'en' ? `${t.remove}: ${r.name}` : `${r.name} 삭제했어요`),
                         )
                       }
                     >
