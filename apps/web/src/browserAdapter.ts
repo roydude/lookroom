@@ -7,6 +7,7 @@ import {
   formatHistoryItem,
   commandResponse,
   planCommand,
+  withoutPhoto,
   withoutVariant,
   withoutVariants,
 } from '@lookroom/studio';
@@ -161,7 +162,7 @@ export class BrowserStudioAdapter implements StudioAdapter {
     if (dictionary.success) this.dictionary = dictionary.data;
     this.saved = ((await this.store.read<Recipe[]>('myRecipes')) ?? []).map(validateRecipe);
     const stored = await this.store.read<StudioState>('workspace');
-    if (stored?.photos.length) {
+    if (stored) {
       const variants = stored.variants.map((v) => ({
         ...v,
         recipe: webRecipe(v.recipe, v.photoId),
@@ -432,6 +433,15 @@ export class BrowserStudioAdapter implements StudioAdapter {
         input.name ?? (source ? source.name + ' copy' : recipe.name),
       ),
     ]);
+  }
+  async removePhoto(id: string) {
+    const next = withoutPhoto(this.state, id);
+    const index = this.state.photos.findIndex((p) => p.id === id);
+    // Assets stay in the store so undo can restore the original and its previews.
+    return this.commit(next, true, {}, undefined, {
+      actor: 'user',
+      removedPhoto: { photo: this.state.photos[index], index },
+    });
   }
   async deleteVariants(ids: string[]) {
     return this.commit(withoutVariants(this.state, ids));

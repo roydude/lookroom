@@ -80,7 +80,7 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
     document.documentElement.lang = locale;
   }, [locale]);
   useEffect(() => {
-    if (!state) return;
+    if (!state?.activePhotoId) return;
     function applyHash() {
       if (!location.hash.startsWith('#recipe=')) return;
       const recipe = decodeRecipe(location.hash);
@@ -94,7 +94,7 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
     applyHash();
     window.addEventListener('hashchange', applyHash);
     return () => window.removeEventListener('hashchange', applyHash);
-  }, [!!state, locale]);
+  }, [!!state?.activePhotoId, locale]);
   useEffect(() => {
     if (state && adapter.volatile) notify(t.volatile);
   }, [!!state, adapter.volatile]);
@@ -234,6 +234,7 @@ export function CopilotDrawer({ state, run, notify, locale, adapter }: Props) {
                   <div className="lr-row" key={r.id}>
                     <button
                       className="web-saved"
+                      disabled={!state?.activePhotoId}
                       data-tooltip={r.name}
                       onClick={() =>
                         run(

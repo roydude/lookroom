@@ -3,7 +3,14 @@ import { readFile, writeFile, rename, mkdir, readdir, appendFile, truncate, stat
 import { join, resolve, basename, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import lockfile from 'proper-lockfile';
-import { formatHistoryItem, recipeForPhoto, planVariantDeletion, isBulkDeletion } from './contract.js';
+import {
+  formatHistoryItem,
+  recipeForPhoto,
+  planVariantDeletion,
+  isBulkDeletion,
+  deletionEdits,
+  withoutPhoto,
+} from './contract.js';
 import {
   createDefaultRecipe,
   diffRecipes,
@@ -114,6 +121,13 @@ export function deleteVariants(s: StudioState, ids: readonly string[]) {
 export function deleteVariant(s: StudioState, id: string) {
   return deleteVariants(s, [id]);
 }
+export function removePhoto(s: StudioState, photoId: string) {
+  const photo = selected(s, photoId);
+  const removedPhoto = { photo, index: s.photos.indexOf(photo) };
+  const edits = deletionEdits(s, (v) => v.photoId === photoId);
+  Object.assign(s, withoutPhoto(s, photoId));
+  return { removedPhoto, edits };
+}
 export function applyEdits(s: StudioState, edits: Edit[]) {
   for (const { before, after, index } of edits) {
     const v = after ?? before!;
@@ -164,7 +178,7 @@ export function changeShortcuts(root: string, change: DictionaryChange) {
 type MutationResult =
   | void
   | Edit[]
-  | (Pick<RecordEntry, 'edits' | 'usageId' | 'summary' | 'summaryEn' | 'uiCommandId'> & {
+  | (Pick<RecordEntry, 'edits' | 'usageId' | 'summary' | 'summaryEn' | 'uiCommandId' | 'removedPhoto'> & {
       shortcuts?: DictionaryChange;
     });
 type Mutation = (s: StudioState) => MutationResult | Promise<MutationResult>;
@@ -209,7 +223,8 @@ export async function mutate(
         summary: command?.summary,
         summaryEn: command?.summaryEn,
         uiCommandId: command?.uiCommandId,
-        action: action === 'edit' && isBulkDeletion(edits) ? 'delete' : action,
+        removedPhoto: command?.removedPhoto,
+        action: action === 'edit' && (command?.removedPhoto || isBulkDeletion(edits)) ? 'delete' : action,
         timestamp: new Date().toISOString(),
         beforeSelection,
         afterSelection: selection(s),
@@ -342,6 +357,13 @@ export function rewind(
             .reverse()
             .map((x) => ({ ...edit(x.after, x.before), index: x.index }))
         : e.edits;
+      // Variant edits need their parent photo present during both undo and redo.
+      if (reverse && e.removedPhoto) {
+        const { photo, index } = e.removedPhoto;
+        // Running init may already have rediscovered this file under a new ID.
+        s.photos = s.photos.filter((p) => p.path !== photo.path);
+        s.photos.splice(index, 0, photo);
+      }
       applyEdits(s, edits);
       // Restore the prior binding of every affected photo, including batch sync targets.
       const bindings = reverse ? e.beforeBindings : e.afterBindings;
@@ -349,6 +371,7 @@ export function rewind(
         const p = selected(s, (item.after ?? item.before)!.photoId);
         p.activeVariantId = bindings?.[p.id] ?? null;
       }
+      if (!reverse && e.removedPhoto) Object.assign(s, withoutPhoto(s, e.removedPhoto.photo.id));
       const target = reverse ? e.beforeSelection : e.afterSelection;
       if (target.activePhotoId) select(s, target);
       else Object.assign(s, target);

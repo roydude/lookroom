@@ -44,6 +44,7 @@ import {
   changeShortcuts,
   deleteVariant,
   deleteVariants,
+  removePhoto,
   current,
   edit,
   folder,
@@ -579,6 +580,12 @@ export async function createStudioServer(options: StudioOptions = {}) {
       }
       if (method === 'PUT' && path === '/api/state/selection')
         return json(await dispatch({ type: 'selection', selection: await body(req) }));
+      const removal = path.match(/^\/api\/photos\/([^/]+)$/);
+      if (method === 'DELETE' && removal) {
+        const state = await mutate(root, (s) => removePhoto(s, decodeURIComponent(removal[1])), 'user');
+        notify(state);
+        return json(state);
+      }
       const deletion = path.match(/^\/api\/variants\/([^/]+)$/);
       if (method === 'DELETE' && deletion) {
         const state = await mutate(root, (s) => deleteVariant(s, decodeURIComponent(deletion[1])), 'user');

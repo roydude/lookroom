@@ -102,6 +102,113 @@ it('serves the Vite SPA and renders the same proxy pixels in the worker', async 
 }, 30000);
 
 it.skipIf(!chrome)(
+  'removes filmstrip photos by hover and context menu, undoes from empty, and insets select chevrons',
+  async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'lookroom-film-'));
+    try {
+      const sample = new URL('../../../docs/assets/before-after-ui-reference.jpg', import.meta.url);
+      for (const name of ['a.jpg', 'b.jpg']) await copyFile(sample, join(cwd, name));
+      expect(await runCli(['init', '--cwd', cwd], { stdout: () => {}, stderr: console.error })).toBe(0);
+      const server = await createStudioServer({ cwd, port: 0 });
+      try {
+        const adapter = createLocalStudioAdapter(server.url);
+        await adapter.addVariant({ name: '긴 보정안 이름 '.repeat(8) });
+        await adapter.addVariant({ name: 'Very long variant name '.repeat(3) });
+        const before = await adapter.loadState();
+        const browser = await chromium.launch({ executablePath: chrome });
+        try {
+          const page = await browser.newPage();
+          const errors: Error[] = [];
+          page.on('pageerror', (e) => errors.push(e));
+          page.setDefaultTimeout(7000);
+          await page.goto(server.url);
+          const tiles = page.locator('.lr-film .lr-tile');
+          const remove = page.getByRole('button', { name: '목록에서 제외 (원본 파일 유지)' }).first();
+          await tiles.nth(1).waitFor();
+          expect(await remove.getAttribute('data-tooltip')).toBe('목록에서 제외 (원본 파일 유지)');
+          const opacity = () => remove.evaluate((el) => getComputedStyle(el).opacity);
+          expect(await opacity()).toBe('0');
+          await tiles.first().hover();
+          await expect.poll(opacity).toBe('1');
+          await remove.click();
+          const toast = page.getByText('목록에서 제외했어요. 원본 파일은 그대로 남아 있어요.');
+          await toast.waitFor();
+          expect(await tiles.allTextContents()).toEqual(['b.jpg']);
+          await page.keyboard.press('Meta+z');
+          await tiles.nth(1).waitFor();
+          expect((await adapter.loadState()).variants).toEqual(before.variants);
+          await tiles.nth(1).click({ button: 'right' });
+          expect(await page.getByRole('menuitem').allTextContents()).toEqual(['목록에서 제외']);
+          await page.getByRole('menuitem', { name: '목록에서 제외' }).click();
+          await tiles.nth(1).waitFor({ state: 'detached' });
+          expect(await tiles.allTextContents()).toEqual(['a.jpg']);
+          await tiles.first().focus();
+          await expect.poll(opacity).toBe('1');
+          await page.keyboard.press('Tab');
+          await page.keyboard.press('Enter');
+          await page.getByText('표시할 사진이 없어요. 되돌리거나 사진 폴더를 다시 불러와 보세요.').waitFor();
+          expect(await page.getByRole('button', { name: '실행 취소', exact: true }).isEnabled()).toBe(true);
+          await page.keyboard.press('Meta+z');
+          await tiles.first().waitFor();
+          expect(await tiles.allTextContents()).toEqual(['a.jpg']);
+          await page.keyboard.press('Meta+z');
+          await tiles.nth(1).waitFor();
+          expect((await adapter.loadState()).photos).toEqual(before.photos);
+
+          for (const [width, stroke] of [
+            [1280, '57606a'],
+            [320, 'a1a7b5'],
+          ] as const) {
+            await page.setViewportSize({ width, height: 800 });
+            if (width === 320) await page.getByRole('button', { name: '다크 모드' }).click();
+            await page.locator('header .lr-primary').click();
+            await page.locator('dialog select').first().waitFor();
+            const styles = await page
+              .locator('footer select, .lr-utils select, dialog select')
+              .evaluateAll((nodes) =>
+                nodes.map((node) => {
+                  const css = getComputedStyle(node);
+                  const rect = node.getBoundingClientRect();
+                  return {
+                    appearance: css.appearance,
+                    padding: parseFloat(css.paddingRight),
+                    background: css.backgroundImage,
+                    size: css.backgroundSize,
+                    ellipsis: css.textOverflow,
+                    textWidth: rect.width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight),
+                    visible: rect.left >= 0 && rect.right <= innerWidth,
+                  };
+                }),
+              );
+            expect(styles.length).toBeGreaterThanOrEqual(5);
+            for (const style of styles) {
+              expect(style).toMatchObject({
+                appearance: 'none',
+                size: '12px 12px',
+                ellipsis: 'ellipsis',
+                visible: true,
+              });
+              expect(style.background).toContain(stroke);
+              expect(style.padding).toBeGreaterThanOrEqual(24);
+              expect(style.textWidth).toBeGreaterThanOrEqual(24);
+            }
+            await page.keyboard.press('Escape');
+          }
+          expect(errors).toEqual([]);
+        } finally {
+          await browser.close();
+        }
+      } finally {
+        await server.close();
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+  30000,
+);
+
+it.skipIf(!chrome)(
   'runs commands, retries from the previous state and waits for explicit export',
   async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'lookroom-commands-'));

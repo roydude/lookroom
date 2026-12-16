@@ -17,7 +17,13 @@ import type {
 import { recipeForPhoto } from '@lookroom/cli/contract';
 import { extractDepth, packInstalled } from './subjectMask.js';
 import type { Recipe, CommandRequest, ShortcutUpdate, ShortcutDictionary } from '@lookroom/core';
-export { withoutVariant, withoutVariants, planCommand, commandResponse } from '@lookroom/cli/contract';
+export {
+  withoutPhoto,
+  withoutVariant,
+  withoutVariants,
+  planCommand,
+  commandResponse,
+} from '@lookroom/cli/contract';
 export type Format = 'xmp' | 'cube';
 type StateResult = Promise<StudioState>;
 export interface StudioAdapter {
@@ -48,6 +54,7 @@ export interface StudioAdapter {
   importRecipe(format: Format, content: string, name: string): Promise<Recipe>;
   saveRecipe(format: Format, recipe: Recipe): Promise<string>;
   addPhotos?(files: File[]): StateResult;
+  removePhoto?(id: string): StateResult;
   subscribe?(listener: (event: ServerMessage | null) => void): () => void;
 }
 export function createLocalStudioAdapter(base = ''): StudioAdapter {
@@ -105,6 +112,7 @@ export function createLocalStudioAdapter(base = ''): StudioAdapter {
     addVariant: (input) => json('variants', input),
     deleteVariants: (ids) => json('variants/delete', { ids }),
     deleteVariant: (id) => json('variants/' + encodeURIComponent(id), undefined, 'DELETE'),
+    removePhoto: (id) => json('photos/' + encodeURIComponent(id), undefined, 'DELETE'),
     updateVariant(id, input) {
       const put = () => json('variants/' + encodeURIComponent(id), input, 'PUT');
       const ws = socket;

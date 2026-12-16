@@ -115,6 +115,22 @@ export interface StudioState extends Selection {
   historyCount: number;
   revision: number;
 }
+export function withoutPhoto(state: StudioState, photoId: string): StudioState {
+  const index = state.photos.findIndex((p) => p.id === photoId);
+  if (index < 0) throw Error('Photo not found');
+  const photos = state.photos.filter((p) => p.id !== photoId);
+  const variants = state.variants.filter((v) => v.photoId !== photoId);
+  if (state.activePhotoId !== photoId) return { ...state, photos, variants };
+  const next = photos[index] ?? photos[index - 1];
+  return {
+    ...state,
+    photos,
+    variants,
+    activePhotoId: next?.id ?? null,
+    activeVariantId: next?.activeVariantId ?? null,
+    compareTarget: 'original',
+  };
+}
 // Original is represented by null in the workspace and "original" in the strip.
 // Draft IDs only exist while a slider edit is waiting to be saved.
 export function editableVariant(v: Variant) {
@@ -159,15 +175,17 @@ export function withoutVariant(state: StudioState, id: string): StudioState {
 export function planVariantDeletion(before: StudioState, ids: readonly string[]) {
   const state = withoutVariants(before, ids);
   const removed = new Set(ids);
+  return { state, edits: deletionEdits(before, (v) => removed.has(v.id)) };
+}
+export function deletionEdits(before: StudioState, removed: (v: Variant) => boolean) {
   const edits: Edit[] = [];
   const original = createDefaultRecipe();
   // Undo reverses the edits. Insert from the lowest original index first.
   for (let index = before.variants.length - 1; index >= 0; index--) {
     const v = before.variants[index];
-    if (removed.has(v.id))
-      edits.push({ index, before: v, after: null, changes: diffRecipes(v.recipe, original) });
+    if (removed(v)) edits.push({ index, before: v, after: null, changes: diffRecipes(v.recipe, original) });
   }
-  return { state, edits };
+  return edits;
 }
 export interface Edit {
   index?: number;
@@ -190,6 +208,7 @@ export interface HistoryItem {
   undone?: boolean;
 }
 export interface RecordEntry {
+  removedPhoto?: { photo: Photo; index: number };
   summary?: string;
   summaryEn?: string;
   /** Transient UI-only edits never enter the recipe undo/redo stacks. */
@@ -204,7 +223,10 @@ export interface RecordEntry {
   beforeBindings: Record<string, string | null>;
   afterBindings: Record<string, string | null>;
 }
-export type HistoryMetadata = Pick<RecordEntry, 'actor' | 'summary' | 'summaryEn' | 'uiCommandId'>;
+export type HistoryMetadata = Pick<
+  RecordEntry,
+  'actor' | 'summary' | 'summaryEn' | 'uiCommandId' | 'removedPhoto'
+>;
 // Keep custom names verbatim. A built-in command can still be understood
 // when the user changes the display language after applying it.
 function commandLabelEn(result: AgentCommandResult) {
@@ -255,10 +277,11 @@ type HistoryEvent = HistoryMetadata & {
 export function isBulkDeletion(edits: HistoryEvent['edits']) {
   return edits.length > 1 && edits.every((e) => !e.after && e.before);
 }
-function historyLabels({ action, edits }: HistoryEvent) {
+function historyLabels({ action, edits, removedPhoto }: HistoryEvent) {
   if (action === 'begin') return ['기록 시작', 'History checkpoint'];
   if (action === 'undo') return ['실행 취소', 'Undo'];
   if (action === 'redo') return ['다시 실행', 'Redo'];
+  if (removedPhoto) return ['사진 목록에서 제외', 'Removed photo from list'];
   if (isBulkDeletion(edits)) return [`보정안 ${edits.length}개 삭제`, `Deleted ${edits.length} variants`];
   if (edits.length > 1) {
     const photos = new Set(edits.map((e) => (e.after ?? e.before)?.photoId));
@@ -298,14 +321,14 @@ export function formatHistoryItem(
     id,
     timestamp,
     actor,
-    action: action === 'edit' && isBulkDeletion(edits) ? 'delete' : action,
+    action: action === 'edit' && (event.removedPhoto || isBulkDeletion(edits)) ? 'delete' : action,
     undone,
     label: summary ?? ko,
     labelEn: summaryEn ?? translated ?? en,
     chips,
     chipsEn,
-    photoName: photo?.name,
-    variantName: isBulkDeletion(edits) ? undefined : variant?.name,
+    photoName: event.removedPhoto?.photo.name ?? photo?.name,
+    variantName: event.removedPhoto || isBulkDeletion(edits) ? undefined : variant?.name,
   };
 }
 type WithoutUrl<T> = T extends unknown ? Omit<T, 'url'> : never;
@@ -358,6 +381,7 @@ export interface StudioApi {
   'GET /api/state': Endpoint<never>;
   'GET /api/photos/:id/original': Endpoint<never, Blob>;
   'GET /api/photos/:id/thumbnail': Endpoint<never, Blob>;
+  'DELETE /api/photos/:id': Endpoint<never>;
   'GET /api/focus/capabilities': Endpoint<never, FocusCapabilities>;
   'POST /api/masks/:photoId/extract': Endpoint<SubjectOptions, NativeMask>;
   'GET /api/masks/:id': Endpoint<never, Blob>;

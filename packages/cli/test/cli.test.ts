@@ -1,4 +1,5 @@
 import { beforeEach, afterEach, expect, it } from 'vitest';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, writeFile, rm, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -312,6 +313,72 @@ async function commands(agentPath = '', agentTimeoutMs = 3000) {
     run: (prompt: string, options = {}) => api('agent/command', { prompt, locale: 'ko', ...options }),
   };
 }
+
+it('removes only workspace photos over HTTP and restores interleaved looks and selection in one undo', async () => {
+  const { api, url, close } = await commands();
+  const socket = new WebSocket(url.replace('http', 'ws') + '/ws');
+  try {
+    await once(socket, 'open');
+    const [a, b] = (await api('state')).photos;
+    const original = await readFile(a.path);
+    for (const photoId of [a.id, b.id, a.id]) await api('variants', { photoId });
+    const [first, other, last] = (await api('state')).variants;
+    const before = await api('state/selection', { compareTarget: first.id }, 'PUT');
+    const remove = (id: string) => api('photos/' + id, undefined, 'DELETE');
+    const broadcast = once(socket, 'message');
+    const removed = await remove(a.id);
+    expect(JSON.parse(String((await broadcast)[0]))).toMatchObject({
+      type: 'workspace_updated',
+      revision: removed.revision,
+      addedVariants: [],
+    });
+    expect(removed).toMatchObject({
+      photos: [before.photos[1]],
+      variants: [other],
+      activePhotoId: b.id,
+      activeVariantId: other.id,
+      compareTarget: 'original',
+      historyCount: before.historyCount + 1,
+    });
+    expect(existsSync(a.path)).toBe(true);
+    expect(await readFile(a.path)).toEqual(original);
+    expect((await api('history')).items[0]).toMatchObject({
+      action: 'delete',
+      actor: 'user',
+      label: '사진 목록에서 제외',
+      labelEn: 'Removed photo from list',
+      photoName: a.name,
+    });
+    expect((await fetch(url + '/api/photos/' + a.id, { method: 'DELETE' })).status).toBe(400);
+    expect(await readState(dir)).toEqual(removed);
+    expect(await api('history/undo', {})).toMatchObject({
+      photos: before.photos,
+      variants: before.variants,
+      activePhotoId: a.id,
+      activeVariantId: last.id,
+      compareTarget: first.id,
+    });
+    expect((await api('history/redo', {})).photos).toEqual(removed.photos);
+    await remove(b.id);
+    expect(await api('state')).toMatchObject({
+      photos: [],
+      variants: [],
+      activePhotoId: null,
+      activeVariantId: null,
+      compareTarget: 'original',
+    });
+    expect(await api('history/undo', {})).toMatchObject({
+      photos: removed.photos,
+      variants: [other],
+      activePhotoId: b.id,
+      activeVariantId: other.id,
+    });
+    expect(await readFile(a.path)).toEqual(original);
+  } finally {
+    socket.terminate();
+    await close();
+  }
+});
 
 it('deletes a set atomically over HTTP, broadcasts, and restores positions and photo bindings', async () => {
   const { api, url, close } = await commands();

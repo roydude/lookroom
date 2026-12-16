@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type CSSProperties } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import { ChevronsLeftRight, Minus, Plus, ChevronLeft, ChevronRight } from 'lucide-react';
 import { clamp, summarizeRecipeChips } from '@lookroom/core';
 import type { Variant, Photo } from '@lookroom/cli/contract';
@@ -231,8 +239,35 @@ export function VariantMenu({
   duplicate: () => void;
   remove: () => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
   const t = i18n[locale];
+  return (
+    <ContextMenu x={x} y={y} close={close} pending={pending}>
+      <button role="menuitem" disabled={pending} onClick={rename}>
+        {t.rename}
+      </button>
+      <button role="menuitem" disabled={pending} onClick={duplicate}>
+        {t.duplicate}
+      </button>
+      <button role="menuitem" disabled={pending} className="lr-delete" onClick={remove}>
+        {t.delete}
+      </button>
+    </ContextMenu>
+  );
+}
+export function ContextMenu({
+  x,
+  y,
+  close,
+  pending = false,
+  children,
+}: {
+  x: number;
+  y: number;
+  close: () => void;
+  pending?: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const menu = ref.current!;
     const { width, height } = menu.getBoundingClientRect();
@@ -260,7 +295,7 @@ export function VariantMenu({
       ref={ref}
       role="menu"
       tabIndex={-1}
-      className="lr-variant-menu"
+      className="lr-menu"
       onKeyDown={(e) => {
         if (e.key === 'Escape') close();
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -272,15 +307,7 @@ export function VariantMenu({
         }
       }}
     >
-      <button role="menuitem" disabled={pending} onClick={rename}>
-        {t.rename}
-      </button>
-      <button role="menuitem" disabled={pending} onClick={duplicate}>
-        {t.duplicate}
-      </button>
-      <button role="menuitem" disabled={pending} className="lr-delete" onClick={remove}>
-        {t.delete}
-      </button>
+      {children}
     </div>
   );
 }

@@ -118,6 +118,44 @@ it('supports session history, recipe reuse, photo selection and exposure sync wi
   expect(adapter.myRecipes).toHaveLength(0);
   await expect(adapter.addPhotos([new File(['x'], 'x.txt', { type: 'text/plain' })])).rejects.toThrow(/JPEG/);
 });
+it('removes photos in one snapshot and restores the last photo, its blobs and looks on undo', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const store = new BrowserStore();
+  const adapter = new BrowserStudioAdapter(sample, store);
+  const initial = await adapter.loadState();
+  await expect(adapter.removePhoto('missing')).rejects.toThrow();
+  const remaining = await adapter.removePhoto('food');
+  expect(remaining.activeVariantId).toBe(initial.activeVariantId);
+  expect((await adapter.loadHistory())[0]).toMatchObject({ action: 'delete', photoName: 'food.jpg' });
+  await adapter.select({ activePhotoId: 'coast' });
+  const before = await adapter.removePhoto('coast');
+  expect(before.activePhotoId).toBe('cafe');
+  expect(before.activeVariantId).toBe(initial.activeVariantId);
+  const empty = await adapter.removePhoto('cafe');
+  expect(empty).toMatchObject({
+    photos: [],
+    variants: [],
+    activePhotoId: null,
+    activeVariantId: null,
+    compareTarget: 'original',
+    historyCount: before.historyCount + 1,
+  });
+  expect((await adapter.loadHistory())[0]).toMatchObject({
+    action: 'delete',
+    label: '사진 목록에서 제외',
+    labelEn: 'Removed photo from list',
+    photoName: 'cafe.jpg',
+  });
+  expect((await new BrowserStudioAdapter(sample).loadState()).photos).toEqual([]);
+  const restored = await adapter.history('undo');
+  expect(restored.photos).toEqual(before.photos);
+  expect(restored.variants).toEqual(before.variants);
+  expect(restored.activeVariantId).toBe(before.activeVariantId);
+  expect(await (await adapter.loadProxy('cafe')).text()).toBe('cafe');
+  expect(await (await adapter.loadThumbnail('cafe')).text()).toBe('cafe');
+  expect(await (await store.read<{ original: Blob }>('cafe'))!.original.text()).toBe('cafe');
+  expect((await adapter.history('redo')).photos).toEqual([]);
+});
 it('persists look deletion and restores order and bindings on undo', async () => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   const adapter = new BrowserStudioAdapter(sample);

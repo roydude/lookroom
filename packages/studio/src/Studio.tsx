@@ -12,6 +12,7 @@ import {
   Sparkles,
   Plus,
   Check,
+  X,
   Images,
   GalleryHorizontalEnd,
 } from 'lucide-react';
@@ -24,7 +25,7 @@ import { useWorkspace } from './workspace.js';
 import { createStudioRenderer, type Frames } from './renderer.js';
 import { useTooltips } from './useTooltips.js';
 import { VariantRename } from './VariantRename.js';
-import { Compare, Grid, Picture, VariantMenu } from './Compare.js';
+import { Compare, Grid, Picture, VariantMenu, ContextMenu } from './Compare.js';
 import { Inspector } from './Inspector.js';
 import { CommandDock } from './Command.js';
 import { HistoryPopover } from './History.js';
@@ -193,18 +194,34 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
     x: number;
     y: number;
     anchor: HTMLElement;
+    kind: 'photo' | 'variant';
     renaming?: boolean;
   }>();
   const closeMenu = useCallback(() => setMenu(undefined), []);
-  function openMenu(event: React.MouseEvent, id: string) {
+  function openMenu(event: React.MouseEvent, id: string, kind: 'photo' | 'variant' = 'variant') {
     event.preventDefault();
     preview(undefined);
-    setMenu({ id, x: event.clientX, y: event.clientY, anchor: event.currentTarget as HTMLElement });
+    setMenu({ id, kind, x: event.clientX, y: event.clientY, anchor: event.currentTarget as HTMLElement });
   }
-  const target = menu?.id === 'draft' ? active : variants.find((v) => v.id === menu?.id);
+  const target =
+    menu?.kind === 'variant'
+      ? menu.id === 'draft'
+        ? active
+        : variants.find((v) => v.id === menu.id)
+      : undefined;
+  const photoTarget = menu?.kind === 'photo' ? state?.photos.find((p) => p.id === menu.id) : undefined;
   useEffect(() => {
-    if (menu && !target) closeMenu();
-  }, [menu, target, closeMenu]);
+    if (menu && !target && !photoTarget) closeMenu();
+  }, [menu, target, photoTarget, closeMenu]);
+  function removePhoto(id: string) {
+    closeMenu();
+    command.show(false);
+    command.dismiss();
+    run(
+      () => adapter.removePhoto!(id),
+      () => notify(t.photoRemoved),
+    );
+  }
   const renderer = useRef<ReturnType<typeof createStudioRenderer> | undefined>(undefined);
   const strip = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -252,7 +269,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
   useEffect(() => {
     move(state?.split ?? 0.5);
   }, [state?.split]);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => clearTimeout(timer.current), [photoId]);
   function position(x: number) {
     move(x);
     clearTimeout(timer.current);
@@ -295,7 +312,9 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
   useEffect(() => {
     function keydown(e: KeyboardEvent) {
       const el = e.target as HTMLElement;
-      if (!photo || modal || menu || e.defaultPrevented || el.isContentEditable) return;
+      if (!state || modal || menu || e.defaultPrevented || el.isContentEditable) return;
+      const key = shortcut(e, command.open ? 'DIALOG' : el.tagName);
+      if (!photo && (!state.historyCount || (key !== 'undo' && key !== 'redo'))) return;
       if (selection && !command.open && !el.matches('input, textarea, select')) {
         const cancel = e.key === 'Escape';
         if (cancel || (selection.ids.length && (e.key === 'Delete' || e.key === 'Backspace'))) {
@@ -309,7 +328,6 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
         setPicking(false);
         return;
       }
-      const key = shortcut(e, command.open ? 'DIALOG' : el.tagName);
       if (key === 'command' && adapter.runCommand) {
         e.preventDefault();
         if ((!command.busy || command.open) && !e.repeat) command.show(!command.open);
@@ -364,7 +382,12 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
     >
       <header>
         <div className="lr-tools">
-          <button aria-label={t.film} aria-pressed={film} onClick={() => toggleFilm(!film)}>
+          <button
+            aria-label={t.film}
+            aria-pressed={film && !!photo}
+            disabled={!photo}
+            onClick={() => toggleFilm(!film)}
+          >
             <PanelLeft />
           </button>
           <b className="lr-brand">
@@ -399,7 +422,12 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
               <span>{t.grid}</span>
             </button>
           </div>
-          <button aria-label={t.safe} disabled={grid} aria-pressed={safe} onClick={() => guide(!safe)}>
+          <button
+            aria-label={t.safe}
+            disabled={!photo || grid}
+            aria-pressed={safe}
+            onClick={() => guide(!safe)}
+          >
             <SquareDashed />
             1:1
           </button>
@@ -408,7 +436,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
           <button
             aria-label={t.undo}
             data-tooltip={t.undo + ' (⌘Z)'}
-            disabled={!photo}
+            disabled={!photo && !state?.historyCount}
             onClick={() => history('undo')}
           >
             <Undo2 />
@@ -416,7 +444,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
           <button
             aria-label={t.redo}
             data-tooltip={t.redo + ' (⇧⌘Z)'}
-            disabled={!photo}
+            disabled={!photo && !state?.historyCount}
             onClick={() => history('redo')}
           >
             <Redo2 />
@@ -477,7 +505,7 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
           }}
         />
       )}
-      {film && (
+      {film && !!state?.photos.length && (
         <aside className="lr-film">
           {adapter.addPhotos && (
             <button onClick={() => picker.current?.click()}>
@@ -487,28 +515,46 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
           )}
           <div className="lr-scroll">
             {state?.photos.map((p) => (
-              <button
-                className="lr-tile"
+              <div
                 key={p.id}
-                aria-pressed={p.id === photoId}
-                data-tooltip={p.name}
-                onClick={() => {
-                  select({
-                    activePhotoId: p.id,
-                    activeVariantId: p.activeVariantId,
-                    compareTarget: 'original',
-                  });
-                  if (innerWidth <= 1020) toggleFilm(false);
-                }}
+                className="lr-film-item"
+                onContextMenu={adapter.removePhoto ? (e) => openMenu(e, p.id, 'photo') : undefined}
               >
-                <Thumbnail id={p.id} adapter={adapter} />
-                <span>{p.name}</span>
-                {p.activeVariantId && (
-                  <i aria-label={t.edited}>
-                    <Check />
-                  </i>
+                <button
+                  className="lr-tile"
+                  aria-pressed={p.id === photoId}
+                  data-tooltip={p.name}
+                  onClick={() => {
+                    select({
+                      activePhotoId: p.id,
+                      activeVariantId: p.activeVariantId,
+                      compareTarget: 'original',
+                    });
+                    if (innerWidth <= 1020) toggleFilm(false);
+                  }}
+                >
+                  <Thumbnail id={p.id} adapter={adapter} />
+                  <span>{p.name}</span>
+                  {p.activeVariantId && (
+                    <i aria-label={t.edited}>
+                      <Check />
+                    </i>
+                  )}
+                </button>
+                {adapter.removePhoto && (
+                  <button
+                    className="lr-remove-photo"
+                    aria-label={t.removePhotoTip}
+                    data-tooltip={t.removePhotoTip}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removePhoto(p.id);
+                    }}
+                  >
+                    <X aria-hidden />
+                  </button>
                 )}
-              </button>
+              </div>
             ))}
           </div>
           <div className="lr-sync">
@@ -719,6 +765,13 @@ export function LookroomStudio({ adapter, extraHeaderSlot, extraPanelSlot, extra
             t.empty
           )}
         </div>
+      )}
+      {menu && photoTarget && (
+        <ContextMenu x={menu.x} y={menu.y} close={closeMenu}>
+          <button role="menuitem" onClick={() => removePhoto(photoTarget.id)}>
+            {t.removePhoto}
+          </button>
+        </ContextMenu>
       )}
       {menu?.renaming && target && (
         <VariantRename
