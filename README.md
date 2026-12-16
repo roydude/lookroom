@@ -39,12 +39,12 @@ Press **⌘K** to open **Chat with AI**. Ask Codex to focus on the person in the
   <img src="./assets/demo-studio-en.gif" width="880" alt="Codex adjusts a station portrait in Local Studio. The split view reveals the subject in focus with natural background blur at 20." />
 </p>
 
-### From a terminal prompt to a finished photo
+### Grade three photos with one terminal prompt
 
-Attach a photo in your coding agent and ask, “Make the food in this photo look warmer and more appetizing.” The agent can inspect exposure and color, then use Lookroom to apply the adjustments.
+Attach three photos to your prompt and type “Grade these 3 travel photos naturally for each scene” in your coding agent. The agent uses Lookroom to reduce yellow tones in the food, bring the portrait into focus, and recover highlights along the coast.
 
 <p align="center">
-  <img src="./assets/demo-cli-en.gif" width="880" alt="A natural-language food edit in the terminal followed by before-and-after wipes of fried chicken, a portrait and a coast." />
+  <img src="./assets/demo-cli-en.gif" width="880" alt="The terminal highlights each of three attachments as Lookroom shows before-and-after views of food, a portrait, and the coast." />
 </p>
 
 Both animations use original photos and their Lookroom renders. The interactions are condensed for the demos.
