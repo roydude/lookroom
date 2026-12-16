@@ -36,7 +36,7 @@
 Press **⌘K** to open **Chat with AI**. Ask Codex to focus on the person in the middle and warm up the film tones. Watch the background soften as the slider moves.
 
 <p align="center">
-  <img src="./assets/demo-studio-en.gif" width="880" alt="Codex adjusts a station portrait in Local Studio. The split view reveals the subject in focus with natural background blur at 22." />
+  <img src="./assets/demo-studio-en.gif" width="880" alt="Codex adjusts a station portrait in Local Studio. The split view reveals the subject in focus with natural background blur at 20." />
 </p>
 
 ### From a terminal prompt to a finished photo

@@ -102,7 +102,8 @@ export function studioBundle() {
 }
 async function hydrate(root: string) {
   const s = await readState(root);
-  const missing = s.photos.filter((p) => !p.analysis && !p.error);
+  // Refresh legacy analyses once so existing workspaces get the contrast hints too.
+  const missing = s.photos.filter((p) => p.analysis?.flatContrast === undefined && !p.error);
   if (!missing.length) return s;
   for (const p of missing) {
     try {
@@ -114,7 +115,7 @@ async function hydrate(root: string) {
   return mutate(root, (next) => {
     for (const p of missing) {
       const dest = selected(next, p.id);
-      if (!dest.analysis) {
+      if (dest.analysis?.flatContrast === undefined) {
         dest.analysis = p.analysis;
         dest.error = p.error;
       }
@@ -262,6 +263,9 @@ export async function createStudioServer(options: StudioOptions = {}) {
             analysis: analysis && {
               sceneHint: analysis.sceneHint,
               meanLuminance: analysis.meanLuminance,
+              luminanceStdDev: analysis.luminanceStdDev,
+              flatContrast: analysis.flatContrast,
+              possibleHaze: analysis.possibleHaze,
               colorCast: analysis.colorCast,
               clipping: analysis.clipping,
               tonalDistribution: analysis.tonalDistribution,

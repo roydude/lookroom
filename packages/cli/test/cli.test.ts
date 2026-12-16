@@ -1273,6 +1273,83 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
+it('preserves crisp portrait tone and detail, correcting only extreme HDR and unrequested blur', () => {
+  const pixels = {
+    width: 5,
+    height: 1,
+    data: Uint8Array.from(
+      [
+        [24, 20, 18],
+        [229, 149, 83],
+        [119, 114, 111],
+        [135, 125, 123],
+        [227, 222, 216],
+      ].flatMap((rgb) => [...rgb, 255]),
+    ),
+  };
+  const limits = matchReferences('portrait')[0].guardrails;
+  const crisp = mergeRecipe(createDefaultRecipe(), {
+    light: { contrast: 14, whites: 10, blacks: -10 },
+    color: { vibrance: 16 },
+    detail: { clarity: 6, dehaze: 6, texture: 8, sharpening: 14 },
+    effects: { focus: { mode: 'subject', amount: 24 } },
+  });
+  const check = (recipe: typeof crisp) =>
+    critiqueGrade(pixels, recipe, 'overcast full-body portrait', limits);
+  const result = check(crisp);
+  expect(result.recipe).toEqual(crisp);
+  expect(Object.values(result.issues).some(Boolean)).toBe(false);
+  const vivid = mergeRecipe(crisp, {
+    light: { contrast: 18, whites: 14, blacks: -12 },
+    color: { vibrance: 20 },
+    detail: { clarity: 10, dehaze: 10, sharpening: 20 },
+  });
+  expect(check(vivid).recipe).toEqual(vivid);
+  const threshold = mergeRecipe(crisp, { detail: { clarity: 18, dehaze: 18 } });
+  expect(check(threshold).recipe).toEqual(threshold);
+  const overdone = check(
+    mergeRecipe(crisp, {
+      detail: { clarity: 19, dehaze: 90 },
+      effects: { focus: { amount: 96, bokeh: 90 } },
+    }),
+  );
+  expect(overdone.issues).toMatchObject({ crunchy: true, excessive: true });
+  expect(overdone.recipe.detail).toEqual({
+    ...crisp.detail,
+    clarity: limits.maxClarity,
+    dehaze: limits.maxDehaze,
+  });
+  expect(overdone.recipe.effects.focus).toMatchObject({ amount: 30, bokeh: 28 });
+  expect(overdone.recipe.light).toEqual(crisp.light);
+  expect(overdone.recipe.color).toEqual(crisp.color);
+  const blown = check(mergeRecipe(crisp, { light: { exposure: 3 } }));
+  expect(blown.issues.clipped).toBe(true);
+  // The brightest patch still clips at +0.35 EV, so only exposure must revert.
+  expect(blown.recipe.light).toEqual(crisp.light);
+  expect(check(blown.recipe).issues.clipped).toBe(false);
+  expect(blown.recipe.detail).toEqual(crisp.detail);
+});
+
+it('avoids compounding dull highlights and desaturation on flat originals while respecting muted requests', () => {
+  const pixels = {
+    width: 3,
+    height: 1,
+    data: Uint8Array.of(100, 95, 89, 255, 132, 127, 117, 255, 162, 156, 142, 255),
+  };
+  const limits = matchReferences('portrait')[0].guardrails;
+  const weak = mergeRecipe(createDefaultRecipe(), {
+    light: { exposure: 0.05, contrast: 4, highlights: -16, shadows: 9 },
+    color: { saturation: -3 },
+  });
+  const checked = critiqueGrade(pixels, weak, 'overcast portrait', limits).recipe;
+  expect(checked.light.contrast).toBe(4);
+  expect(checked.light.highlights).toBeGreaterThan(-16);
+  expect(checked.color.saturation).toBe(0);
+  expect(critiqueGrade(pixels, weak, '저채도 인물', limits).recipe).toEqual(weak);
+  const focused = mergeRecipe(weak, { effects: { focus: { mode: 'radial', amount: 24 } } });
+  expect(critiqueGrade(pixels, focused, 'focus', limits, {}, weak).recipe).toEqual(focused);
+});
+
 it('checks perceptual shadow lift, orange clipping, local contrast and explicitly requested strong blur', () => {
   const limits = matchReferences('food')[0].guardrails;
   const pixels = {
@@ -1306,6 +1383,8 @@ it('checks perceptual shadow lift, orange clipping, local contrast and explicitl
   const strong = mergeRecipe(createDefaultRecipe(), { effects: { focus: { mode: 'radial', amount: 95 } } });
   expect(check(strong).recipe.effects.focus.amount).toBe(28);
   expect(check(strong, 'heavy background blur').recipe.effects.focus.amount).toBe(95);
+  expect(check(strong, 'focus 24').recipe.effects.focus.amount).toBe(28);
+  expect(check(strong, 'focus 95').recipe.effects.focus.amount).toBe(95);
   expect(check(strong, 'avoid heavy background blur').recipe.effects.focus.amount).toBe(28);
 });
 
@@ -1317,7 +1396,8 @@ it.skipIf(process.platform === 'win32')(
       `
     const context=JSON.parse(require('node:fs').readFileSync(0,'utf8').trim().split('\\n').at(-1));
     const recipe=context.recipe;
-    if (context.matchedReferences[0].id!=='editorial-bistro-food') process.exit(1);
+    if (context.matchedReferences[0].id!=='editorial-bistro-food' ||
+        context.analysis.flatContrast !== true || typeof context.analysis.possibleHaze !== 'boolean') process.exit(1);
     recipe.detail.clarity=100;
     recipe.detail.dehaze=95;
     recipe.light.exposure=3;
@@ -1333,8 +1413,8 @@ it.skipIf(process.platform === 'win32')(
         expect(response.engine).toBe('codex');
         const [v] = response.state.variants;
         expect(v.recipe.light.exposure).toBeCloseTo(0.35);
-        expect(v.recipe.detail.clarity).toBeLessThanOrEqual(5);
-        expect(v.recipe.detail.dehaze).toBeLessThanOrEqual(3);
+        expect(v.recipe.detail.clarity).toBe(12);
+        expect(v.recipe.detail.dehaze).toBe(12);
         expect(v.recipe.effects.focus.amount).toBe(28);
         expect((await api('history/undo', {})).variants).toHaveLength(0);
       }

@@ -50,7 +50,12 @@ it.each(['mcp', 'cli'])(
         matchedReferences: { id: string }[];
       };
       expect(matchedReferences[0].id).toBe('coastal-editorial-landscape');
-      expect(variants[0]).toMatchObject({ id: 'travel-jeju-ocean', detail: { dehaze: 4 } });
+      expect(variants[0]).toMatchObject({
+        id: 'travel-jeju-ocean',
+        light: { contrast: 16, whites: 12, blacks: -12 },
+        color: { saturation: 0, vibrance: 18 },
+        detail: { dehaze: 8, sharpening: 18 },
+      });
       const sheet = await tool('render_compare_sheet', { image, variants });
       expect(sheet.content).toContainEqual(
         expect.objectContaining({

@@ -107,7 +107,9 @@ export async function renderImageFile(inputPath: string, recipe: Recipe, options
         });
       } else image.withExif({ IFD0: tags });
     }
-    return image.withIccProfile('srgb').toFormat(format, { quality });
+    // Passing quality to sharp's PNG encoder enables palette quantization.
+    const srgb = image.withIccProfile('srgb');
+    return format === 'png' ? srgb.png() : srgb.toFormat(format, { quality });
   };
   const image = raw(pixels);
   if (target !== 'original') {

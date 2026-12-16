@@ -58,6 +58,29 @@ it('respects original and Instagram sizes and 3:2 thumbnail', async () => {
   expect(ig.width).toBe(1080);
   expect(await sharp(ig.thumbnailPath).metadata()).toMatchObject({ width: 600, height: 400 });
 });
+it('preserves exact skin tones without a palette on identity PNG export', async () => {
+  const path = join(dir, 'skin.png');
+  // 1,024 distinct rosy shades cannot fit in a 256-colour palette.
+  const size = 32;
+  const skin = Buffer.alloc(size * size * 3);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++)
+      skin.set([214 + x, 143 + y, 134 + y], (y * size + x) * 3);
+  await sharp(skin, { raw: { width: size, height: size, channels: 3 } }).png().toFile(path);
+  const { outPath, thumbnailPath } = await renderImageFile(path, base, {
+    target: 'original',
+    format: 'png',
+    quality: 90,
+    thumbnail: { enabled: true, size, aspect: '1:1' },
+  });
+  for (const file of [outPath, thumbnailPath]) {
+    const png = sharp(file);
+    const metadata = await png.metadata();
+    expect(metadata).toMatchObject({ format: 'png', space: 'srgb', hasProfile: true, isPalette: false });
+    expect(metadata).not.toHaveProperty('paletteBitDepth');
+    expect((await png.removeAlpha().raw().toBuffer()).equals(skin)).toBe(true);
+  }
+});
 it('honors EXIF rotation and decodes supported formats', async () => {
   const { data, width, height } = fixture('landscape');
   for (const format of ['jpeg', 'webp', 'png', 'avif'] as const) {

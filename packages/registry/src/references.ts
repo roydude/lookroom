@@ -42,13 +42,13 @@ export const references: PhotographicReference[] = [
       'bistro',
     ],
     tonalTarget:
-      'Anchor the wood blacks, soften plate reflections and keep crust golden brown. Separate herbs from warm food without pushing red or orange saturation.',
-    guardrails: { maxClarity: 5, maxDehaze: 3, maxFocusAmount: 28, preferFocusMode: 'depth' },
+      'Anchor dark wood, brighten white plates and define crisp crust edges without clipping reflections. Lift herbs with vibrance and keep red and orange food golden, never neon.',
+    guardrails: { maxClarity: 12, maxDehaze: 12, maxFocusAmount: 28, preferFocusMode: 'depth' },
     referenceRecipe: {
-      light: { exposure: 0.08, contrast: 6, blacks: -4, shadows: 8, highlights: -16 },
-      color: { saturation: -4, vibrance: 3 },
-      hsl: { orange: { s: -5, l: 3 }, yellow: { s: -8 } },
-      detail: { texture: 5 },
+      light: { exposure: 0.08, contrast: 14, blacks: -10, shadows: 6, highlights: -10, whites: 10 },
+      color: { saturation: 0, vibrance: 14 },
+      hsl: { orange: { s: -5, l: 3 }, red: { s: -3 }, yellow: { s: -8 } },
+      detail: { texture: 10, clarity: 7, dehaze: 5, sharpening: 16 },
     },
   },
   {
@@ -59,12 +59,13 @@ export const references: PhotographicReference[] = [
     scenes: ['cafe', 'product'],
     keywords: ['카페', '화이트', '디저트', '케이크', 'cafe', 'café', 'white', 'dessert', 'pastry'],
     tonalTarget:
-      'Retain contact shadows under cups and texture in white walls. Neutralize yellow light gently, keeping cream highlights warm and pastel colours quiet.',
-    guardrails: { maxClarity: 3, maxDehaze: 2, maxFocusAmount: 22, preferFocusMode: 'depth' },
+      'Give white walls a luminous finish with visible texture and crisp cup edges. Keep contact shadows grounded, neutralize yellow lamps and preserve warm cream and quiet pastels.',
+    guardrails: { maxClarity: 12, maxDehaze: 12, maxFocusAmount: 26, preferFocusMode: 'depth' },
     referenceRecipe: {
-      light: { exposure: 0.12, shadows: 12, highlights: -15, whites: 4, blacks: -3 },
-      color: { temperature: -4, tint: 2 },
+      light: { exposure: 0.1, contrast: 10, shadows: 8, highlights: -10, whites: 10, blacks: -8 },
+      color: { temperature: -4, tint: 2, saturation: 0, vibrance: 12 },
       hsl: { yellow: { s: -14 } },
+      detail: { texture: 6, clarity: 5, dehaze: 5, sharpening: 12 },
     },
   },
   {
@@ -81,6 +82,8 @@ export const references: PhotographicReference[] = [
       '여자',
       '남자',
       '전신',
+      'full-body',
+      'full body',
       '포트라',
       '코닥',
       '역광',
@@ -97,13 +100,13 @@ export const references: PhotographicReference[] = [
       'selfie',
     ],
     tonalTarget:
-      'Keep dark hair dimensional and roll sunlight gently off cheeks. Warm peach midtones against quiet greens, restrained orange saturation and intact pores.',
-    guardrails: { maxClarity: 3, maxDehaze: 3, maxFocusAmount: 36, preferFocusMode: 'subject' },
+      'Clear overcast haze first. Anchor dark hair, brighten clean whites and define eyes and fabric with crisp contrast. Roll light off cheeks gently and lift muted colours with vibrance, keeping skin and pores natural.',
+    guardrails: { maxClarity: 12, maxDehaze: 12, maxFocusAmount: 38, preferFocusMode: 'subject' },
     referenceRecipe: {
-      light: { exposure: 0.1, shadows: 16, highlights: -20, blacks: -2 },
-      color: { temperature: 3, tint: 2, saturation: -4 },
-      hsl: { orange: { l: 4, s: -4 } },
-      detail: { texture: -2 },
+      light: { exposure: 0.08, contrast: 14, shadows: 6, highlights: -8, whites: 10, blacks: -10 },
+      color: { temperature: 3, tint: 2, saturation: 0, vibrance: 16 },
+      hsl: { orange: { l: 4, s: -4 }, green: { s: -6 } },
+      detail: { texture: 8, clarity: 6, dehaze: 6, sharpening: 14 },
     },
   },
   {
@@ -127,12 +130,14 @@ export const references: PhotographicReference[] = [
       'station',
     ],
     tonalTarget:
-      'Firm S curve with open architectural shade and soft pavement highlights. Cool shadows and muted greens frame warm faces. Avoid saturated blues.',
-    guardrails: { maxClarity: 6, maxDehaze: 5, maxFocusAmount: 26, preferFocusMode: 'depth' },
+      'Cut grey haze with crisp architectural edges, deep street shadows and luminous pavement. Cool the shade and temper greens locally so faces stay warm and skies stay believable.',
+    guardrails: { maxClarity: 12, maxDehaze: 14, maxFocusAmount: 30, preferFocusMode: 'depth' },
     referenceRecipe: {
-      light: { contrast: 8, blacks: -4, shadows: 7, highlights: -15 },
-      color: { saturation: -8 },
+      light: { contrast: 16, blacks: -12, shadows: 5, highlights: -8, whites: 12 },
+      color: { saturation: 0, vibrance: 16 },
+      hsl: { green: { s: -9 }, blue: { s: -5 } },
       colorGrading: { shadows: { hue: 205, sat: 4 } },
+      detail: { texture: 9, clarity: 8, dehaze: 8, sharpening: 18 },
     },
   },
   {
@@ -164,13 +169,13 @@ export const references: PhotographicReference[] = [
       'scenery',
     ],
     tonalTarget:
-      'Keep rocks deep, preserve atmospheric distance and roll off bright surf. Separate blue sky from water with small luminance changes. Restrain cyan and green.',
-    guardrails: { maxClarity: 5, maxDehaze: 7, maxFocusAmount: 18, preferFocusMode: 'off' },
+      'Anchor rocks and brighten surf without clipping foam. Cut haze for crisp ridgelines while retaining depth in distant hills. Lift muted water colours without neon cyan or halos.',
+    guardrails: { maxClarity: 12, maxDehaze: 14, maxFocusAmount: 18, preferFocusMode: 'off' },
     referenceRecipe: {
-      light: { contrast: 6, highlights: -18, blacks: -3, shadows: 6, whites: 4 },
-      color: { saturation: -3 },
-      hsl: { blue: { s: -6, l: 3 } },
-      detail: { clarity: 3, dehaze: 4 },
+      light: { contrast: 16, highlights: -12, blacks: -12, shadows: 5, whites: 12 },
+      color: { saturation: 0, vibrance: 18 },
+      hsl: { aqua: { s: -4 }, blue: { s: -6, l: 3 } },
+      detail: { texture: 10, clarity: 8, dehaze: 8, sharpening: 18 },
     },
   },
   {
@@ -181,12 +186,13 @@ export const references: PhotographicReference[] = [
     scenes: ['cafe', 'food'],
     keywords: ['원목', '커피', '우드', '라떼', 'coffee', 'timber', 'wood', 'latte', 'espresso'],
     tonalTarget:
-      'Hold espresso blacks and milk foam detail. Balance amber timber with neutral ceramics, lowering yellow saturation under warm lamps.',
-    guardrails: { maxClarity: 4, maxDehaze: 3, maxFocusAmount: 28, preferFocusMode: 'depth' },
+      'Set deep espresso blacks and clean ceramic whites. Define wood grain and milk foam with crisp midtones, keeping amber timber warm without yellowing the cup.',
+    guardrails: { maxClarity: 12, maxDehaze: 12, maxFocusAmount: 28, preferFocusMode: 'depth' },
     referenceRecipe: {
-      light: { contrast: 5, blacks: -4, shadows: 7, highlights: -14 },
-      color: { temperature: 4, saturation: -4 },
+      light: { contrast: 12, blacks: -10, shadows: 6, highlights: -10, whites: 10 },
+      color: { temperature: 3, saturation: 0, vibrance: 12 },
       hsl: { yellow: { s: -9 } },
+      detail: { texture: 8, clarity: 6, dehaze: 5, sharpening: 14 },
     },
   },
   {
@@ -197,12 +203,13 @@ export const references: PhotographicReference[] = [
     scenes: ['night'],
     keywords: ['야경', '네온', '밤거리', '야간', 'night', 'neon', 'nighttime', 'cinematic'],
     tonalTarget:
-      'Keep unlit streets black and compress sign highlights. Contrast cool shade with amber windows. Avoid raising saturation in coloured lights.',
-    guardrails: { maxClarity: 4, maxDehaze: 4, maxFocusAmount: 30, preferFocusMode: 'depth' },
+      'Anchor unlit streets and keep luminous sign lettering sharp. Protect bright channels from clipping, separate cool shade from amber windows and avoid amplifying shadow noise.',
+    guardrails: { maxClarity: 12, maxDehaze: 12, maxFocusAmount: 30, preferFocusMode: 'depth' },
     referenceRecipe: {
-      light: { highlights: -24, shadows: 4, blacks: -3, contrast: 5 },
-      color: { saturation: -5 },
+      light: { highlights: -22, whites: 6, shadows: 3, blacks: -8, contrast: 10 },
+      color: { saturation: 0, vibrance: 8 },
       colorGrading: { shadows: { hue: 210, sat: 6 }, highlights: { hue: 38, sat: 4 } },
+      detail: { texture: 4, clarity: 4, dehaze: 4, sharpening: 10 },
     },
   },
   {
@@ -225,14 +232,19 @@ export const references: PhotographicReference[] = [
       'review',
     ],
     tonalTarget:
-      'Preserve true blacks and neutral whites. Ease specular peaks while keeping midtone separation and faithful material colours. Leave saturation close to the original.',
-    guardrails: { maxClarity: 5, maxDehaze: 4, maxFocusAmount: 26, preferFocusMode: 'off' },
+      'Clear dull haze with crisp midtone contrast, anchored blacks and bright neutral whites. Define fine edges and lift muted colours with vibrance while preserving materials and specular detail.',
+    guardrails: { maxClarity: 12, maxDehaze: 12, maxFocusAmount: 30, preferFocusMode: 'off' },
     referenceRecipe: {
-      light: { contrast: 4, shadows: 6, highlights: -10, blacks: -2, whites: 3 },
-      detail: { texture: 3 },
+      light: { contrast: 12, shadows: 5, highlights: -8, blacks: -8, whites: 10 },
+      color: { saturation: 0, vibrance: 12 },
+      detail: { texture: 8, clarity: 6, dehaze: 5, sharpening: 14 },
     },
   },
 ];
+
+export function isWideShot(prompt: string) {
+  return /전신|광각|환경 인물|full[ -]body|wide[ -]shot|environmental/i.test(prompt);
+}
 
 export function matchReferences(prompt: string, analysis?: Analysis, limit = 2) {
   const text = prompt.normalize('NFKC').toLowerCase();
@@ -258,5 +270,9 @@ export function matchReferences(prompt: string, analysis?: Analysis, limit = 2) 
   return ranked
     .sort((a, b) => b.score - a.score)
     .slice(0, Math.max(0, limit))
-    .map(({ ref }) => ref);
+    .map(({ ref }) =>
+      ref.id === 'kodak-portra-portrait' && isWideShot(text)
+        ? { ...ref, guardrails: { ...ref.guardrails, maxFocusAmount: 30 } }
+        : ref,
+    );
 }

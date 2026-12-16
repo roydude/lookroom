@@ -17,6 +17,7 @@ export function analyzeRgbaBuffer(
     sat = [0, 0, 0];
   let n = 0,
     sum = 0,
+    sumSquared = 0,
     bright = 0,
     dark = 0,
     low = 1,
@@ -38,6 +39,7 @@ export function analyzeRgbaBuffer(
     histograms.blue[b]++;
     n++;
     sum += y;
+    sumSquared += y * y;
     low = Math.min(y, low);
     high = Math.max(y, high);
     zones[y < 0.1 ? 0 : y < 0.35 ? 1 : y < 0.7 ? 2 : y < 0.9 ? 3 : 4]++;
@@ -54,6 +56,7 @@ export function analyzeRgbaBuffer(
   const [blacks, shadows, midtones, highlights, whites] = zones.map(percent);
   const [muted, moderate, vivid] = sat.map(percent);
   const meanLuminance = sum / n;
+  const luminanceStdDev = Math.sqrt(Math.max(0, sumSquared / n - meanLuminance ** 2));
   const colorCast = {
     yellow: Math.max(0, percent(yellow)),
     blue: Math.max(0, -percent(warm)),
@@ -75,6 +78,11 @@ export function analyzeRgbaBuffer(
               : muted > 80
                 ? 'neutral-product'
                 : 'general';
+  // A few bright or dark pixels can span the entire range of a flat photo.
+  // A muted daylight scene can also look hazy despite a wide luminance spread.
+  const normalExposure = meanLuminance >= 0.3 && meanLuminance <= 0.82 && sceneHint !== 'backlit';
+  const flatContrast = normalExposure && luminanceStdDev < 0.16;
+  const possibleHaze = normalExposure && muted >= 65 && vivid < 3 && totalS / n > 0.03;
   const diagnosis: { ko: string; en: string }[] = [];
   const light: RecipePatch['light'] = {},
     color: RecipePatch['color'] = {};
@@ -138,6 +146,22 @@ export function analyzeRgbaBuffer(
         : { ko: '자홍색이 강해요. 녹색을 조금 더해보세요.', en: 'Magenta cast. Add a little green.' },
     );
   }
+  if (flatContrast || possibleHaze) {
+    diagnosis.push(
+      flatContrast
+        ? {
+            ko: '명암 차이가 작아요. 검정을 깊게 잡고 흰색을 밝힌 뒤 안개 제거와 명료도로 윤곽을 살려보세요.',
+            en: 'Low contrast. Anchor blacks, brighten whites and add gentle dehaze and clarity.',
+          }
+        : {
+            ko: '차분한 색이 많아요. 흐릿해 보인다면 안개 제거와 대비로 윤곽을 살리고 생동감을 올려보세요.',
+            en: 'Mostly muted colours. If the scene looks hazy, add gentle dehaze, contrast and vibrance.',
+          },
+    );
+    Object.assign(light, { contrast: 12, blacks: -8, whites: 10 });
+    color.vibrance = 14;
+    starterDelta.detail = { texture: 8, clarity: 6, dehaze: 5, sharpening: 14 };
+  }
   if (!diagnosis.length)
     diagnosis.push({
       ko: '큰 편향이 없어 기본 톤을 유지해도 좋아요.',
@@ -148,6 +172,9 @@ export function analyzeRgbaBuffer(
     height,
     exif,
     meanLuminance,
+    luminanceStdDev,
+    flatContrast,
+    possibleHaze,
     tonalDistribution: { blacks, shadows, midtones, highlights, whites },
     histograms,
     clipping: { highlights: percent(bright), shadows: percent(dark) },
